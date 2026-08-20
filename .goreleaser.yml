@@ -50,6 +50,20 @@ builds:
     ldflags:
       - -s -w
 
+  - id: medusa-mcp
+    main: ./cmd/medusa-mcp
+    binary: medusa-mcp
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
 archives:
   - id: default
     format: tar.gz

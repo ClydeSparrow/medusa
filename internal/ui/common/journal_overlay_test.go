@@ -168,3 +168,60 @@ func TestJournalOverlayUpdateResults(t *testing.T) {
 		t.Error("esc left the overlay visible")
 	}
 }
+
+// TestJournalOverlaySanitizesEntriesFromDisk verifies the overlay never emits a
+// control byte it read from disk. Journals written by older builds or edited by
+// hand still exist, and one erase-screen escape in an entry corrupts the whole
+// frame the compositor draws.
+//
+// The check is that a poisoned entry renders byte-for-byte like the clean one
+// it was built from: the styles emit escapes of their own, so counting escapes
+// in the output would prove nothing, but any escape reaching the frame from the
+// entry would make the two differ.
+func TestJournalOverlaySanitizesEntriesFromDisk(t *testing.T) {
+	ts := time.Now()
+	clean := journal.Entry{
+		Ts:     ts,
+		Ticket: "PE-1231",
+		Kind:   journal.KindContract,
+		Text:   "margin_bps renamed to margin_ppm",
+		Files:  []string{"protos/quote.proto"},
+	}
+	poisoned := journal.Entry{
+		Ts:     ts,
+		Ticket: "PE-1231\x1b",
+		Kind:   journal.KindContract,
+		Text:   "margin_bps renamed\r\n\x1b\x00to margin_ppm",
+		Files:  []string{"protos/quote.proto\x7f"},
+	}
+
+	want := journalView(t, showJournal(t, clean))
+	poisonedOverlay := NewJournalOverlay()
+	poisonedOverlay.SetShowKeymapHints(true)
+	poisonedOverlay.SetSize(100, 24)
+	poisonedOverlay.SetEntries("shipping\u2028", []journal.Entry{poisoned})
+	poisonedOverlay.Show()
+	raw := poisonedOverlay.View()
+
+	if got := ansi.Strip(raw); got != want {
+		t.Errorf("poisoned entry rendered differently from the clean one:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+	if strings.Contains(raw, "\x1b[2J") {
+		t.Errorf("view carries an erase-screen escape:\n%q", raw)
+	}
+}
+
+// TestJournalOverlayDropsEraseScreenEscape pins the reported failure directly:
+// an entry whose on-disk text carries ESC [ 2 J must not put that sequence in
+// the frame.
+func TestJournalOverlayDropsEraseScreenEscape(t *testing.T) {
+	o := showJournal(t, journal.Entry{
+		Ts:   time.Now(),
+		Kind: journal.KindHeadsUp,
+		Text: "before\x1b[2Jafter",
+	})
+
+	if raw := o.View(); strings.Contains(raw, "\x1b[2J") {
+		t.Errorf("view carries the entry's erase-screen escape:\n%q", raw)
+	}
+}

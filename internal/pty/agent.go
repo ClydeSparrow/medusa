@@ -32,8 +32,9 @@ type AgentOptions struct {
 
 // buildAgentCommand assembles the env-prefixed shell command for an agent.
 // It is pure: all filesystem side effects (profile dir setup, settings/hook
-// injection) are performed by the caller, which passes the resolved profileDir.
-func buildAgentCommand(agentType AgentType, command, sessionName, profileDir string, opts AgentOptions) string {
+// injection) are performed by the caller, which passes the resolved profileDir
+// and mcpConfig paths.
+func buildAgentCommand(agentType AgentType, command, sessionName, profileDir, mcpConfig string, opts AgentOptions) string {
 	cmd := fmt.Sprintf("MEDUSA_SESSION_NAME=%s %s", shellutil.Quote(sessionName), command)
 	if agentType == AgentClaude && profileDir != "" {
 		cmd = fmt.Sprintf("CLAUDE_CONFIG_DIR=%s %s", shellutil.Quote(profileDir), cmd)
@@ -48,6 +49,15 @@ func buildAgentCommand(agentType AgentType, command, sessionName, profileDir str
 	}
 	if agentType == AgentClaude {
 		cmd += " --enable-auto-mode"
+	}
+	if agentType == AgentClaude && mcpConfig != "" {
+		// The file is absent whenever medusa-mcp could not be resolved, so its
+		// existence is the whole gate. --mcp-config is additive and stays that
+		// way: --strict-mcp-config would drop every MCP server the user
+		// configured themselves, trading their setup for one journal tool.
+		if _, err := os.Stat(mcpConfig); err == nil {
+			cmd += " --mcp-config " + shellutil.Quote(mcpConfig)
+		}
 	}
 	if opts.Isolated && agentType == AgentClaude {
 		cmd += " --settings " + shellutil.Quote(config.ClaudeSandboxSettingsJSON(opts.AllowUnsandboxedCommands))
@@ -187,7 +197,7 @@ func (m *AgentManager) CreateAgentWithTags(ws *data.Workspace, agentType AgentTy
 		_ = config.InjectSkipPermissionPrompt(profileDir)
 	}
 
-	agentCommand := buildAgentCommand(agentType, assistantCfg.Command, sessionName, profileDir, opts)
+	agentCommand := buildAgentCommand(agentType, assistantCfg.Command, sessionName, profileDir, m.config.Paths.MCPConfigPath, opts)
 
 	// Create terminal with agent command, falling back to shell on exit
 	shell := os.Getenv("SHELL")

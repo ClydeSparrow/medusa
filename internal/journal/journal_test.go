@@ -109,7 +109,63 @@ func TestReadSkipsMalformedLineInMiddle(t *testing.T) {
 	}
 }
 
-func TestAppendCapsAtNewest500Of700(t *testing.T) {
+// TestAppendCapKeepsProtectedEntriesAndTrimsAgentPosts verifies the cap is
+// kind-aware. system and user entries are Medusa's lifecycle record and the
+// human's notes — the records the journal exists to preserve — and a FIFO cap
+// let one chatty agent overwrite them all with its own posts.
+func TestAppendCapKeepsProtectedEntriesAndTrimsAgentPosts(t *testing.T) {
+	store := NewStore(t.TempDir())
+	base := time.Now().Add(-24 * time.Hour)
+	protectedKinds := []Kind{KindUser, KindSystem}
+	const total, protectedEvery = 610, 61
+	wantProtected := 0
+	for i := 0; i < total; i++ {
+		e := Entry{Ts: base.Add(time.Duration(i) * time.Minute), Kind: KindDecision, Text: entryLabel(i)}
+		if i%protectedEvery == 0 {
+			e.Kind = protectedKinds[(i/protectedEvery)%2]
+			wantProtected++
+		}
+		if err := store.Append("core", e); err != nil {
+			t.Fatalf("Append(%d) error = %v", i, err)
+		}
+	}
+
+	entries, err := store.Read("core")
+	if err != nil {
+		t.Fatalf("Read() error = %v", err)
+	}
+	if len(entries) >= maxEntries {
+		t.Fatalf("len(entries) = %d, want the file capped below %d", len(entries), maxEntries)
+	}
+	gotProtected := 0
+	for _, e := range entries {
+		if e.Kind.isProtected() {
+			gotProtected++
+		}
+	}
+	if gotProtected != wantProtected {
+		t.Errorf("protected entries = %d, want all %d to survive", gotProtected, wantProtected)
+	}
+	for i := 1; i < len(entries); i++ {
+		if entries[i].Ts.Before(entries[i-1].Ts) {
+			t.Fatalf("entry %d (%s) is older than its predecessor — the rewrite lost chronological order", i, entries[i].Text)
+		}
+	}
+	if last := entries[len(entries)-1]; last.Text != entryLabel(total-1) {
+		t.Errorf("last entry = %q, want the newest agent post %q", last.Text, entryLabel(total-1))
+	}
+	for _, e := range entries {
+		if e.Text == entryLabel(1) {
+			t.Errorf("%q survived — the oldest agent posts must be the ones trimmed", e.Text)
+		}
+	}
+}
+
+// TestAppendCapsProtectedEntriesAtKeepEntries covers the pathological case the
+// kind-aware cap must not turn into unbounded growth: when system and user
+// entries alone fill the budget, the newest keepEntries of them survive and
+// nothing else does.
+func TestAppendCapsProtectedEntriesAtKeepEntries(t *testing.T) {
 	store := NewStore(t.TempDir())
 	for i := 0; i < 700; i++ {
 		e := Entry{Kind: KindUser, Text: entryLabel(i)}

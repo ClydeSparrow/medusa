@@ -8,6 +8,7 @@ build:
 	go build -o $(BINARY_NAME) $(MAIN_PACKAGE)
 	go build -o medusa-approve-compound ./cmd/medusa-approve-compound
 	go build -o medusa-hook-emit ./cmd/medusa-hook-emit
+	go build -o medusa-mcp ./cmd/medusa-mcp
 
 test:
 	go test -v ./...
@@ -34,7 +35,7 @@ vet:
 	go vet ./...
 
 clean:
-	rm -f $(BINARY_NAME) medusa-approve-compound medusa-hook-emit
+	rm -f $(BINARY_NAME) medusa-approve-compound medusa-hook-emit medusa-mcp
 
 run: build
 	./$(BINARY_NAME)

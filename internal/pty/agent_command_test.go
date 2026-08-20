@@ -1,6 +1,8 @@
 package pty
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -11,7 +13,7 @@ import (
 // writeConversation helper lives in agent_resume_test.go.
 
 func TestBuildAgentCommandClaudeNewSession(t *testing.T) {
-	got := buildAgentCommand(AgentClaude, "claude", "medusa-ws-1", "/cfg/profile", AgentOptions{
+	got := buildAgentCommand(AgentClaude, "claude", "medusa-ws-1", "/cfg/profile", "", AgentOptions{
 		ClaudeSessionID: "sess-123",
 		PermissionMode:  "auto",
 	})
@@ -39,7 +41,7 @@ func TestBuildAgentCommandClaudeResumeAndIsolated(t *testing.T) {
 	cfg := t.TempDir()
 	// claudeSessionArgs only emits --resume when a conversation file exists.
 	writeConversation(t, cfg, "proj", "sess-9")
-	got := buildAgentCommand(AgentClaude, "claude", "s", cfg, AgentOptions{
+	got := buildAgentCommand(AgentClaude, "claude", "s", cfg, "", AgentOptions{
 		ClaudeSessionID:          "sess-9",
 		Resume:                   true,
 		Isolated:                 true,
@@ -57,7 +59,7 @@ func TestBuildAgentCommandClaudeResumeAndIsolated(t *testing.T) {
 }
 
 func TestBuildAgentCommandNonClaudeHasNoClaudeFlags(t *testing.T) {
-	got := buildAgentCommand(AgentType("viewer"), "run.sh", "s", "", AgentOptions{
+	got := buildAgentCommand(AgentType("viewer"), "run.sh", "s", "", "", AgentOptions{
 		ClaudeSessionID: "x",
 		PermissionMode:  "auto",
 		Fullscreen:      true,
@@ -70,13 +72,13 @@ func TestBuildAgentCommandNonClaudeHasNoClaudeFlags(t *testing.T) {
 }
 
 func TestBuildAgentCommandFullscreenEnvVar(t *testing.T) {
-	on := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", AgentOptions{ClaudeSessionID: "id", Fullscreen: true})
+	on := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", "", AgentOptions{ClaudeSessionID: "id", Fullscreen: true})
 	if !strings.Contains(on, "CLAUDE_CODE_NO_FLICKER=1") {
 		t.Errorf("fullscreen launch must set CLAUDE_CODE_NO_FLICKER=1: %s", on)
 	}
 	cfg := t.TempDir()
 	writeConversation(t, cfg, "proj", "id")
-	resume := buildAgentCommand(AgentClaude, "claude", "s", cfg, AgentOptions{ClaudeSessionID: "id", Resume: true, Fullscreen: true})
+	resume := buildAgentCommand(AgentClaude, "claude", "s", cfg, "", AgentOptions{ClaudeSessionID: "id", Resume: true, Fullscreen: true})
 	if !strings.Contains(resume, "CLAUDE_CODE_NO_FLICKER=1") || !strings.Contains(resume, "--resume 'id'") {
 		t.Errorf("fullscreen must apply on resume too: %s", resume)
 	}
@@ -84,8 +86,54 @@ func TestBuildAgentCommandFullscreenEnvVar(t *testing.T) {
 	// command persists "tui" in the profile's settings.json, and that setting
 	// wins when the env var is absent — so an omitted var launches fullscreen
 	// for anyone whose profile has ever run /tui fullscreen.
-	off := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", AgentOptions{ClaudeSessionID: "id", Fullscreen: false})
+	off := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", "", AgentOptions{ClaudeSessionID: "id", Fullscreen: false})
 	if !strings.Contains(off, "CLAUDE_CODE_NO_FLICKER=0") {
 		t.Errorf("default-mode launch must set CLAUDE_CODE_NO_FLICKER=0 to override a persisted tui setting: %s", off)
+	}
+}
+
+// TestBuildAgentCommandMCPConfigPresentWhenFileExists verifies the journal
+// bridge is wired in additively: --mcp-config is appended, and
+// --strict-mcp-config never is, because it would drop every MCP server the
+// user configured for themselves.
+func TestBuildAgentCommandMCPConfigPresentWhenFileExists(t *testing.T) {
+	mcpConfig := filepath.Join(t.TempDir(), "medusa.json")
+	if err := os.WriteFile(mcpConfig, []byte(`{"mcpServers":{}}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	got := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", mcpConfig, AgentOptions{ClaudeSessionID: "id"})
+
+	if !strings.Contains(got, "--mcp-config '"+mcpConfig+"'") {
+		t.Errorf("expected --mcp-config %s: %s", mcpConfig, got)
+	}
+	if strings.Contains(got, "--strict-mcp-config") {
+		t.Errorf("--strict-mcp-config would drop the user's own MCP servers: %s", got)
+	}
+}
+
+// TestBuildAgentCommandMCPConfigAbsentWithoutFile verifies the flag is gated on
+// the file existing: medusa-mcp missing means config.WriteMCPConfig wrote
+// nothing, and pointing Claude at a nonexistent config fails its startup.
+func TestBuildAgentCommandMCPConfigAbsentWithoutFile(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "medusa.json")
+	for _, mcpConfig := range []string{"", missing} {
+		got := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", mcpConfig, AgentOptions{ClaudeSessionID: "id"})
+		if strings.Contains(got, "--mcp-config") {
+			t.Errorf("mcpConfig %q: must not pass --mcp-config: %s", mcpConfig, got)
+		}
+	}
+}
+
+// TestBuildAgentCommandMCPConfigSkippedForNonClaude verifies the flag is
+// Claude-only, matching every other agent flag in the command.
+func TestBuildAgentCommandMCPConfigSkippedForNonClaude(t *testing.T) {
+	mcpConfig := filepath.Join(t.TempDir(), "medusa.json")
+	if err := os.WriteFile(mcpConfig, []byte(`{"mcpServers":{}}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	got := buildAgentCommand(AgentType("viewer"), "run.sh", "s", "", mcpConfig, AgentOptions{})
+	if strings.Contains(got, "--mcp-config") {
+		t.Errorf("non-claude must not contain --mcp-config: %s", got)
 	}
 }
