@@ -17,7 +17,7 @@ Don't batch these up for a later cleanup pass — fix as you go.
 ## Common commands
 
 ```bash
-make build            # builds `medusa`, `medusa-approve-compound`, `medusa-hook-emit`
+make build            # builds `medusa`, `medusa-approve-compound`, `medusa-hook-emit`, `medusa-mcp`
 make run              # build + run the TUI
 make dev              # hot-reload via air
 make test             # go test -v ./...
@@ -238,7 +238,10 @@ Each named group keeps an append-only decision journal at
 file name is not. `N` on a group header opens it (`app_input_journal.go` →
 `common.JournalOverlay`); `a` inside adds a one-line note. Medusa writes the
 system entries itself: workspace created, regrouped (both sides), archived,
-group renamed, and merge detected. Appends cap the file at 500 entries.
+group renamed, and merge detected. Appends cap the file at 500 entries, and the
+cap is **kind-aware**: system and user entries are never evicted, and the rest
+of the budget goes to the newest agent posts. A plain FIFO let one chatty agent
+overwrite exactly the records the journal exists to preserve.
 Ungrouped is a display bucket, not a label, so it has no journal at all.
 
 A group's journal outlives the group. Renaming migrates it and merges it into an
@@ -315,11 +318,33 @@ through `data.NormalizePath` before matching or the whole push path is a
 silent permanent no-op. Nested roots resolve to the longest match — the
 innermost workspace — and archived/orphaned workspaces match like any other.
 
+Agents write to the journal through the **medusa MCP server**
+(`cmd/medusa-mcp`), a stdio bridge exposing one tool, `post`, whose every call
+becomes one `journal_post` request on the same hooks socket. Claude Code spawns
+it per session in the project directory, and **that cwd is the identity**:
+workspace, group and ticket are all derived server-side
+(`app_journal_post.go`), never taken from the call — an agent that could name a
+cwd could file under a sibling's name. Postable kinds are `decision`,
+`contract` and `heads-up`; `system` and `user` are Medusa's and the human's and
+are refused. A workspace may file **30 entries per hour**, because journal text
+lands in every sibling's context and a looping agent would otherwise stall the
+whole group. Launch wiring: `config.WriteMCPConfig` regenerates
+`~/.medusa/mcp/medusa.json` at startup (unconditionally — the binary and socket
+paths move between installs; a missing `medusa-mcp` writes nothing) and
+`buildAgentCommand` appends `--mcp-config` when that file exists.
+**`--strict-mcp-config` is deliberately absent** — `--mcp-config` is additive,
+so the user's own MCP servers survive.
+
 Journal text is a **trusted input channel**: it lands verbatim in every
 session's context, so whoever can write an entry can steer those agents. That
-is by design — the user and Medusa itself are the only writers today — but it
-is why any future writer (an agent, a hook, a remote sync) is a security
-decision, not a feature decision.
+is by design, and it is why the agent path above is narrow — derived identity,
+three kinds, a rate cap — rather than a plain write. Any further writer (a
+hook, a remote sync) is a security decision, not a feature decision.
+
+The **trust boundary is the hooks Unix socket, not the MCP bridge**: any local
+process can write a `journal_post` line, so the bridge authenticates nothing
+and every entry is sanitized (`journal.SanitizeText`) and capped on the server
+side regardless of who sent it.
 
 ### Messages: `internal/messages`
 
@@ -330,13 +355,15 @@ Pure type declarations; no package may import app/ui code. Split into several fi
 - `cmd/medusa` — the TUI binary.
 - `cmd/medusa-approve-compound` — standalone helper invoked as a Claude Code hook for permission prompts.
 - `cmd/medusa-hook-emit` — standalone helper invoked as a Claude Code hook to forward lifecycle events to the activity socket.
+- `cmd/medusa-mcp` — standalone stdio MCP server Claude Code launches via `--mcp-config`, exposing the journal `post` tool.
 - `cmd/medusa-harness` — headless render driver used by `make release-check` and benchmarks.
 
 Subcommands of `cmd/medusa` run instead of the TUI and are dispatched in
 `main()` before any TUI or logging setup, so they work headlessly:
 `medusa skills` (`cmd/medusa/skills.go`). The separate helper binaries above are
-separate only because Claude Code invokes them as external hook commands — a
-subcommand cannot serve that role.
+separate only because Claude Code invokes them as external commands — hook
+commands, or the MCP server's `command` — and a subcommand cannot serve that
+role.
 
 ### Skill-usage tracking: `internal/skillstats`
 

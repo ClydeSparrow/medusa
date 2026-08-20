@@ -168,10 +168,10 @@ Medusa was heavily inspired by [amux](https://github.com/andyrewlee/amux) by [@a
 
 ## Uninstalling
 
-The install script puts medusa in `~/.local/bin` by default. To remove it and its two helper binaries:
+The install script puts medusa in `~/.local/bin` by default. To remove it and its helper binaries:
 
 ```bash
-rm -f ~/.local/bin/medusa ~/.local/bin/medusa-approve-compound ~/.local/bin/medusa-hook-emit
+rm -f ~/.local/bin/medusa ~/.local/bin/medusa-approve-compound ~/.local/bin/medusa-hook-emit ~/.local/bin/medusa-mcp
 ```
 
 If you installed somewhere else, `command -v medusa` will tell you where.

@@ -395,6 +395,10 @@ func New(version, commit, date string) (*App, error) {
 	// emit binary is resolved once; when missing (e.g. `go run` dev builds
 	// without `make build`), legacy shell hooks are injected instead.
 	_ = config.InjectHooksIntoAllProfiles(cfg.Paths.ProfilesRoot, cfg.Paths.HooksDir, config.ResolveHookEmitBinary())
+	// Regenerate the MCP bridge config agents are launched with, for the same
+	// reason and with the same degradation: it records the medusa-mcp path and
+	// the socket path, both of which move between installs.
+	_ = config.WriteMCPConfig(cfg.Paths.MCPConfigPath, config.ResolveMCPBinary(), hooks.SocketPath(cfg.Paths.HooksDir))
 	app.initHooksServer()
 
 	// Initialize focus state on all components (dashboard is the default focus)

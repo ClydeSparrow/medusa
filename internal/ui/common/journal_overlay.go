@@ -75,10 +75,35 @@ func (j *JournalOverlay) SetSize(width, height int) {
 }
 
 // SetEntries replaces the displayed group and its entries, oldest first.
+//
+// Every displayed field is sanitized on the way in rather than at render time,
+// so nothing downstream — the title, the timeline, ansi.Wrap — can be handed a
+// control byte. Journals written by older builds or edited by hand are still on
+// disk, and one escape sequence in an entry corrupts the whole overlay frame.
+// The store's entries are left untouched: this builds its own copies.
 func (j *JournalOverlay) SetEntries(label string, entries []journal.Entry) {
-	j.label = label
-	j.entries = entries
+	j.label = journal.SanitizeText(label)
+	j.entries = make([]journal.Entry, len(entries))
+	for i, e := range entries {
+		e.Kind = journal.Kind(journal.SanitizeText(string(e.Kind)))
+		e.Ticket = journal.SanitizeText(e.Ticket)
+		e.Text = journal.SanitizeText(e.Text)
+		e.Files = sanitizeFiles(e.Files)
+		j.entries[i] = e
+	}
 	j.rebuild()
+}
+
+// sanitizeFiles returns a sanitized copy of an entry's file list.
+func sanitizeFiles(files []string) []string {
+	if len(files) == 0 {
+		return nil
+	}
+	out := make([]string, len(files))
+	for i, f := range files {
+		out[i] = journal.SanitizeText(f)
+	}
+	return out
 }
 
 // Label returns the group label currently displayed.

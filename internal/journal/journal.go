@@ -28,6 +28,16 @@ const (
 	KindUser     Kind = "user" // typed by the human in the TUI
 )
 
+// isProtected reports whether the cap must never evict this kind. system and
+// user are the two identities nothing else can reproduce — Medusa's own
+// lifecycle record and the human's notes — and both are low volume, whereas an
+// agent can post its whole budget in an hour. A kind-blind FIFO would let one
+// chatty workspace push exactly the records the journal exists to preserve out
+// of the file.
+func (k Kind) isProtected() bool {
+	return k == KindSystem || k == KindUser
+}
+
 // Entry is one line of a group's journal.
 type Entry struct {
 	Ts        time.Time `json:"ts"`
@@ -39,7 +49,8 @@ type Entry struct {
 }
 
 // maxEntries triggers a rewrite when a journal file grows past it at Append
-// time; keepEntries is how many of the newest entries survive that rewrite.
+// time; keepEntries is the ceiling on how many entries survive that rewrite.
+// Which ones survive is capLocked's kind-aware policy, not simply the newest.
 const (
 	maxEntries  = 600
 	keepEntries = 500
@@ -108,9 +119,15 @@ func appendLine(path string, e Entry) error {
 	return nil
 }
 
-// capLocked rewrites path to keep only the newest keepEntries entries once it
-// reaches maxEntries. Malformed lines are skipped rather than failing the
-// count, matching Read's tolerance for a corrupted file.
+// capLocked rewrites path once it reaches maxEntries, keeping at most
+// keepEntries. Malformed lines are skipped rather than failing the count,
+// matching Read's tolerance for a corrupted file.
+//
+// The policy is kind-aware, not FIFO: every protected entry (system and user)
+// survives, and the remainder of the budget goes to the newest agent-posted
+// ones. keepEntries is a hard ceiling either way — when protected entries
+// alone reach it, the newest keepEntries of them survive and agent entries are
+// dropped outright, so a journal can never grow past the cap.
 func capLocked(path string) error {
 	entries, err := readEntries(path)
 	if err != nil {
@@ -119,7 +136,44 @@ func capLocked(path string) error {
 	if len(entries) < maxEntries {
 		return nil
 	}
-	return rewrite(path, entries[len(entries)-keepEntries:])
+	return rewrite(path, applyCap(entries))
+}
+
+// applyCap selects the entries that survive a rewrite, in the order they
+// appear in the file. Selecting by index rather than sorting the two sets back
+// together keeps a journal whose lines are already chronological chronological,
+// and leaves an out-of-order append where its author put it.
+func applyCap(entries []Entry) []Entry {
+	protected := make([]int, 0, len(entries))
+	agent := make([]int, 0, len(entries))
+	for i, e := range entries {
+		if e.Kind.isProtected() {
+			protected = append(protected, i)
+		} else {
+			agent = append(agent, i)
+		}
+	}
+	if len(protected) >= keepEntries {
+		protected = protected[len(protected)-keepEntries:]
+		agent = nil
+	} else if budget := keepEntries - len(protected); len(agent) > budget {
+		agent = agent[len(agent)-budget:]
+	}
+
+	keep := make(map[int]bool, len(protected)+len(agent))
+	for _, i := range protected {
+		keep[i] = true
+	}
+	for _, i := range agent {
+		keep[i] = true
+	}
+	out := make([]Entry, 0, len(keep))
+	for i, e := range entries {
+		if keep[i] {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // readEntries reads every well-formed entry from path, oldest first. A
