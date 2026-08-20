@@ -104,6 +104,15 @@ func (a *App) composeOverlays(canvas *lipgloss.Canvas) {
 		canvas.Compose(managerDrawable)
 	}
 
+	// Journal overlay
+	if a.journalOverlay != nil && a.journalOverlay.Visible() {
+		journalView := a.journalOverlay.View()
+		journalWidth, journalHeight := viewDimensions(journalView)
+		x, y := a.centeredPosition(journalWidth, journalHeight)
+		journalDrawable := compositor.NewStringDrawable(journalView, x, y)
+		canvas.Compose(journalDrawable)
+	}
+
 	// Help overlay (centered like settings dialog)
 	if a.helpOverlay.Visible() {
 		helpView := a.helpOverlay.View()

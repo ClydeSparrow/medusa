@@ -87,18 +87,32 @@ func (a *App) handleRenameGroup(msg messages.RenameGroup) tea.Cmd {
 		saved++
 	}
 
-	// Migrate collapse state.
+	// Migrate the journal, the collapse state and the group's manual position.
+	a.migrateGroupJournal(msg.OldLabel, msg.NewLabel)
+	changed := false
 	if a.config.UI.CollapsedGroups != nil {
 		was := a.config.UI.CollapsedGroups[msg.OldLabel]
 		delete(a.config.UI.CollapsedGroups, msg.OldLabel)
 		if msg.NewLabel != "" && was {
 			a.config.UI.CollapsedGroups[msg.NewLabel] = true
 		}
+		changed = true
+	}
+	if len(a.config.UI.GroupOrder) > 0 {
+		if msg.NewLabel == "" {
+			a.config.UI.GroupOrder = removeGroupOrder(a.config.UI.GroupOrder, msg.OldLabel)
+		} else {
+			a.config.UI.GroupOrder = renameGroupOrder(a.config.UI.GroupOrder, msg.OldLabel, msg.NewLabel)
+		}
+		changed = true
+	}
+	if changed {
 		if err := a.config.SaveUISettings(); err != nil {
-			return a.toast.ShowWarning("Renamed but failed to persist collapse state")
+			return a.toast.ShowWarning("Renamed but failed to persist group settings")
 		}
 	}
 	if a.dashboard != nil {
+		a.dashboard.SetGroupOrder(a.config.UI.GroupOrder)
 		a.dashboard.SetWorkspaces(a.allWorkspaces)
 	}
 	return nil
@@ -115,7 +129,7 @@ func (a *App) handleShowDeleteGroupDialog(msg messages.ShowDeleteGroupDialog) {
 			n++
 		}
 	}
-	body := fmt.Sprintf("Move %d workspace(s) from %q to Ungrouped?", n, msg.Label)
+	body := fmt.Sprintf("Move %d workspace(s) from %q to Ungrouped? The group's journal is archived.", n, msg.Label)
 	a.dialogDefaultName = msg.Label
 	a.dialog = common.NewConfirmDialog(DialogDeleteGroup, "Delete Group", body)
 	a.dialog.SetSize(a.width, a.height)
@@ -163,14 +177,25 @@ func (a *App) handleDeleteGroup(msg messages.DeleteGroup) tea.Cmd {
 		saved++
 	}
 
-	// Clean up collapse state.
+	// Archive the journal, then clean up the collapse state and the group's
+	// manual position.
+	a.migrateGroupJournal(msg.Label, "")
+	changed := false
 	if a.config.UI.CollapsedGroups != nil {
 		delete(a.config.UI.CollapsedGroups, msg.Label)
+		changed = true
+	}
+	if len(a.config.UI.GroupOrder) > 0 {
+		a.config.UI.GroupOrder = removeGroupOrder(a.config.UI.GroupOrder, msg.Label)
+		changed = true
+	}
+	if changed {
 		if err := a.config.SaveUISettings(); err != nil {
-			return a.toast.ShowWarning("Deleted but failed to persist collapse state")
+			return a.toast.ShowWarning("Deleted but failed to persist group settings")
 		}
 	}
 	if a.dashboard != nil {
+		a.dashboard.SetGroupOrder(a.config.UI.GroupOrder)
 		a.dashboard.SetWorkspaces(a.allWorkspaces)
 	}
 	return nil
@@ -232,11 +257,22 @@ func (a *App) handleSetWorkspaceGroup(msg messages.SetWorkspaceGroup) tea.Cmd {
 		return nil
 	}
 	oldGroup := msg.Workspace.Group
+	oldOrder := msg.Workspace.Order
 	msg.Workspace.Group = msg.Label
+	if msg.Label != oldGroup {
+		// The manual position belonged to the old section; clearing it drops the
+		// workspace at the bottom of its new one instead of colliding with a
+		// member that already holds that position.
+		msg.Workspace.Order = 0
+	}
 	if err := a.workspaces.Save(msg.Workspace); err != nil {
 		msg.Workspace.Group = oldGroup // revert in-memory on save failure
+		msg.Workspace.Order = oldOrder
 		logging.Error("Failed to save workspace group: %v", err)
 		return a.toast.ShowError("Failed to save group")
+	}
+	if msg.Label != oldGroup {
+		a.journalRegroup(msg.Workspace, oldGroup, msg.Label)
 	}
 
 	// Prune CollapsedGroups if the old group is now empty.

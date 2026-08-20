@@ -46,6 +46,8 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			DialogArchiveWorkspace, DialogArchivedWorkspace, DialogSetNote,
 			DialogSetWorkspaceGroup, DialogSetGroupForCreate, DialogRenameGroup, DialogDeleteGroup:
 			return a, a.safeCmd(a.handleDialogResult(result))
+		case DialogJournalPost:
+			return a, a.safeCmd(a.handleJournalPostResult(result))
 		}
 		// If not an App-level dialog, let it fall through to components
 		// Currently only Center uses custom dialogs
@@ -104,13 +106,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.ready = true
 		a.layout.Resize(msg.Width, msg.Height)
 		a.updateLayout()
-		// Update help overlay size for accurate hit-testing after resize
-		if a.helpOverlay.Visible() {
-			a.helpOverlay.SetSize(a.width, a.height)
-		}
-		if a.creationOverlay != nil {
-			a.creationOverlay.SetSize(a.width, a.height)
-		}
+		a.resizeOverlays()
 
 	case tea.MouseClickMsg:
 		if a.monitorMode {

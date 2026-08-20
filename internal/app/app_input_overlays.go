@@ -3,8 +3,25 @@ package app
 import (
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/Skowt/medusa/internal/messages"
 	"github.com/Skowt/medusa/internal/ui/common"
 )
+
+// resizeOverlays hands the new screen size to the overlays that hit-test
+// against their own stored geometry. An overlay left out here keeps answering
+// ContainsClick from the pre-resize screen, so clicks inside the box read as
+// clicks outside it and dismiss it.
+func (a *App) resizeOverlays() {
+	if a.helpOverlay.Visible() {
+		a.helpOverlay.SetSize(a.width, a.height)
+	}
+	if a.creationOverlay != nil {
+		a.creationOverlay.SetSize(a.width, a.height)
+	}
+	if a.journalOverlay != nil {
+		a.journalOverlay.SetSize(a.width, a.height)
+	}
+}
 
 // routeOverlayInput sends msg to any visible overlay and returns handled=true
 // if the overlay consumed the message (blocking further processing).
@@ -164,6 +181,33 @@ func (a *App) routeOverlayInput(msg tea.Msg, cmds *[]tea.Cmd) bool {
 			return true
 		}
 		if _, ok := msg.(tea.MouseClickMsg); ok {
+			return true
+		}
+	}
+
+	// Handle journal overlay if visible
+	if a.journalOverlay != nil && a.journalOverlay.Visible() {
+		newOverlay, result, cmd := a.journalOverlay.Update(msg)
+		a.journalOverlay = newOverlay
+		if cmd != nil {
+			*cmds = append(*cmds, cmd)
+		}
+		if result == common.JournalResultAddNote {
+			label := a.journalOverlay.Label()
+			*cmds = append(*cmds, func() tea.Msg {
+				return messages.ShowJournalPostDialog{Label: label}
+			})
+		}
+		if click, ok := msg.(tea.MouseClickMsg); ok {
+			if !a.journalOverlay.ContainsClick(click.X, click.Y) {
+				a.journalOverlay.Hide()
+			}
+			return true
+		}
+		if _, ok := msg.(tea.KeyPressMsg); ok {
+			return true
+		}
+		if _, ok := msg.(tea.MouseWheelMsg); ok {
 			return true
 		}
 	}

@@ -155,6 +155,26 @@ func (b hookCommandBuilder) legacyNotificationCommand(eventName string) string {
 		b.deliver(`{"event":"`+eventName+`","ts":%s,"session":"%s","message":"%s"}`, `"$TS" "$MEDUSA_SESSION_NAME" "$MSG"`) + `; fi`
 }
 
+// journalContextTimeout is the settings.json timeout for the journal-context
+// rule. Claude Code reads hook timeouts in SECONDS, and the binary bounds its
+// own socket round trip well under a second either way — this is only the
+// backstop for a process that somehow never exits.
+const journalContextTimeout = 10
+
+// journalContextCommand invokes medusa-hook-emit's journal-context mode,
+// which asks the Medusa hooks socket for group-journal digest/delta text and
+// injects it as additionalContext. Unlike the lifecycle-event hooks it needs
+// a response (a round trip on the socket), so there is no legacy shell
+// fallback: when the binary is missing (emitBin == "") InjectHooks skips
+// these two hooks entirely rather than building one. UserPromptSubmit fires
+// on every user prompt in every session on this profile, so this must stay
+// cheap when Medusa is down — medusa-hook-emit's own dial/read timeouts
+// (internal/hooks/journal_context.go) are what bound that, not this guard.
+func (b hookCommandBuilder) journalContextCommand() string {
+	return medusaHookCommandPrefix + ` ] && [ -x "` + b.emitBin + `" ]; then "` + b.emitBin +
+		`" journal-context -socket "` + b.sock + `"; fi`
+}
+
 // legacySessionStartCommand reads stdin to extract Claude Code's live
 // session_id (and agent_type, which is set only for `claude --agent`
 // sessions). The app refreshes the tab's persisted id from this so a later
@@ -185,6 +205,11 @@ func InjectHooks(profileDir, hooksDir, emitBin string) error {
 					map[string]any{
 						"type":    "command",
 						"command": builder.command(eventName),
+						// TODO: Claude Code hook timeouts are seconds, so this
+						// is ~83 minutes rather than 5s. Left as-is here on
+						// purpose — changing the lifecycle rules' effective
+						// timeout is its own change; see journalContextTimeout
+						// below for the corrected unit.
 						"timeout": 5000,
 					},
 				},
@@ -216,6 +241,23 @@ func InjectHooks(profileDir, hooksDir, emitBin string) error {
 			notificationRules = append(notificationRules, makeRule(def.event, def.matcher))
 		}
 		hooks["Notification"] = notificationRules
+
+		// journal-context needs a socket round trip, so it has no legacy
+		// fallback: skip it entirely when the binary is unavailable.
+		if builder.emitBin != "" {
+			for _, event := range []string{"SessionStart", "UserPromptSubmit"} {
+				existing, _ := hooks[event].([]any)
+				hooks[event] = append(existing, map[string]any{
+					"hooks": []any{
+						map[string]any{
+							"type":    "command",
+							"command": builder.journalContextCommand(),
+							"timeout": journalContextTimeout,
+						},
+					},
+				})
+			}
+		}
 
 		settings["hooks"] = hooks
 	})

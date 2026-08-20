@@ -7,8 +7,8 @@ import (
 )
 
 // routeGroupMsg dispatches workspace-group related messages (Set/Rename/Delete
-// group, collapse toggle, duplicate-workspace). Returns handled=true when the
-// message was consumed here.
+// group, collapse toggle, journal, duplicate-workspace). Returns handled=true
+// when the message was consumed here.
 func (a *App) routeGroupMsg(msg tea.Msg, cmds *[]tea.Cmd) bool {
 	switch msg := msg.(type) {
 	case messages.ShowSetWorkspaceGroupDialog:
@@ -29,10 +29,24 @@ func (a *App) routeGroupMsg(msg tea.Msg, cmds *[]tea.Cmd) bool {
 		if cmd := a.handleDeleteGroup(msg); cmd != nil {
 			*cmds = append(*cmds, cmd)
 		}
+	case messages.MoveWorkspace:
+		if cmd := a.handleMoveWorkspace(msg); cmd != nil {
+			*cmds = append(*cmds, cmd)
+		}
+	case messages.MoveGroup:
+		if cmd := a.handleMoveGroup(msg); cmd != nil {
+			*cmds = append(*cmds, cmd)
+		}
 	case messages.ToggleGroupCollapse:
 		if cmd := a.handleToggleGroupCollapse(msg); cmd != nil {
 			*cmds = append(*cmds, cmd)
 		}
+	case messages.ShowGroupJournal:
+		if cmd := a.handleShowGroupJournal(msg); cmd != nil {
+			*cmds = append(*cmds, cmd)
+		}
+	case messages.ShowJournalPostDialog:
+		a.handleShowJournalPostDialog(msg)
 	case messages.DuplicateWorkspace:
 		if cmd := a.handleDuplicateWorkspace(msg); cmd != nil {
 			*cmds = append(*cmds, cmd)

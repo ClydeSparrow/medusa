@@ -1,14 +1,22 @@
-// medusa-hook-emit is a Claude Code hook command that forwards one lifecycle
+// medusa-hook-emit is a Claude Code hook command with two invocation shapes.
+//
+// The default shape (`-event NAME -socket PATH`) forwards one lifecycle
 // event to the Medusa hooks socket. It reads the hook payload from stdin,
 // reduces it to the fields Medusa's activity tracking needs (including the
-// outstanding background-task count on Stop/SubagentStop), and writes a single
-// JSON line to the Unix socket.
+// outstanding background-task count on Stop/SubagentStop), and writes a
+// single JSON line to the Unix socket. It must never write to stdout: plain
+// stdout from a Stop hook is fed back to Claude as additional context and
+// re-prompts the turn.
 //
-// It must never write to stdout: plain stdout from a Stop hook is fed back to
-// Claude as additional context and re-prompts the turn. All failure modes exit
-// 0 silently — a lost event degrades activity tracking, which self-heals on
-// the next event, whereas a failing hook command surfaces errors inside the
-// Claude session.
+// The `journal-context -socket PATH` shape (journal_context.go) is the
+// opposite: it asks the socket for group-journal context via a journal_pull
+// request and, when there is something to inject, prints the
+// hookSpecificOutput JSON Claude Code reads as additionalContext. That is
+// the one case this binary writes to stdout at all.
+//
+// Both shapes exit 0 silently on any failure — a lost event degrades
+// activity tracking, which self-heals on the next event, whereas a failing
+// hook command surfaces errors inside the Claude session.
 package main
 
 import (
@@ -31,6 +39,11 @@ const maxStdin = 16 << 20
 const socketTimeout = 2 * time.Second
 
 func main() {
+	if args, ok := journalContextArgs(os.Args); ok {
+		runJournalContext(args)
+		return
+	}
+
 	event := flag.String("event", "", "Medusa event name for this hook rule")
 	socket := flag.String("socket", "", "path to the Medusa hooks Unix socket")
 	flag.Parse()

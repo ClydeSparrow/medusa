@@ -30,13 +30,19 @@ const maxEventLine = 64 * 1024
 // connReadTimeout bounds how long a connection may take to deliver its line.
 const connReadTimeout = 5 * time.Second
 
-// Server listens on a Unix socket for JSON hook events written by Claude
-// Code hooks and dispatches parsed events via a callback. Protocol: one JSON
-// object per connection, newline-terminated; the server closes the
-// connection after reading the line, which also signals nc to exit.
+// Server listens on a Unix socket for JSON lines written by Claude Code
+// hooks. Protocol: one JSON object per connection, newline-terminated; the
+// server closes the connection after handling the line, which also signals nc
+// to exit. Two shapes share the socket, told apart by the "type" field:
+// an activity event (no "type") is dispatched to the onEvent callback, and a
+// "journal_pull" request is answered with one response line on the same
+// connection (journal_pull.go).
 type Server struct {
 	listener net.Listener
 	onEvent  func(HookEvent)
+	// journalPuller answers journal_pull requests (journal_pull.go); nil until
+	// SetJournalPuller is called, which must happen before Run.
+	journalPuller func(JournalPullRequest) string
 }
 
 // NewServer creates the hooks socket listener. A leftover socket file from an
@@ -92,6 +98,7 @@ func (s *Server) handleConn(conn net.Conn) {
 		return
 	}
 	var raw struct {
+		Type            string `json:"type"`
 		Event           string `json:"event"`
 		TS              int64  `json:"ts"`
 		Session         string `json:"session"`
@@ -102,6 +109,10 @@ func (s *Server) handleConn(conn net.Conn) {
 		AgentType       string `json:"agent_type"`
 	}
 	if err := json.Unmarshal([]byte(line), &raw); err != nil {
+		return
+	}
+	if raw.Type == RequestJournalPull {
+		s.handleJournalPull(conn, []byte(line))
 		return
 	}
 	if raw.Event == "" || raw.Session == "" {
