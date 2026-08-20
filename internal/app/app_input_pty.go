@@ -110,7 +110,7 @@ func (a *App) handlePTYWatchdogTick() []tea.Cmd {
 			cmds = append(cmds, cmd)
 		}
 	}
-	if a.sidebarTerminal != nil && !a.layout.SidebarHidden() {
+	if a.sidebarTerminal != nil && !a.layout.TerminalHidden() {
 		if cmd := a.sidebarTerminal.StartPTYReaders(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}

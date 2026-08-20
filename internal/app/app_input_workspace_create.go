@@ -129,8 +129,12 @@ func (a *App) handleWorkspaceActivated(msg messages.WorkspaceActivated) []tea.Cm
 	if restoreCmd := a.center.RestoreTabsFromWorkspace(msg.Workspace); restoreCmd != nil {
 		cmds = append(cmds, restoreCmd)
 	}
-	// Set up sidebar terminal for the workspace (skip when sidebar is hidden)
-	if !a.layout.SidebarHidden() {
+	// Set up sidebar terminal for the workspace (skip when the terminal pane is
+	// hidden). Gated on the terminal, not the sidebar: the two panes hide
+	// independently, and skipping this left the terminal with no workspace at
+	// all — it then renders "No terminal" and focusing it cannot lazily create
+	// a tab, since EnsureTerminalTab needs a workspace.
+	if !a.layout.TerminalHidden() {
 		if termCmd := a.sidebarTerminal.SetWorkspace(msg.Workspace); termCmd != nil {
 			cmds = append(cmds, termCmd)
 		}

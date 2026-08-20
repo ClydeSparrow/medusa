@@ -173,6 +173,7 @@ func (a *App) handleSettingsResult(msg common.SettingsResult) tea.Cmd {
 			a.focusPane(messages.PaneCenter)
 		}
 
+		terminalWasHidden := a.config.UI.HideTerminal
 		a.config.UI.HideTerminal = msg.HideTerminal
 		a.layout.SetTerminalHidden(msg.HideTerminal)
 		if msg.HideTerminal && a.focusedPane == messages.PaneTerminal {
@@ -183,22 +184,25 @@ func (a *App) handleSettingsResult(msg common.SettingsResult) tea.Cmd {
 		a.updateLayout()
 
 		var sidebarCmds []tea.Cmd
+		// Git status and file watching follow the sidebar; the terminal's PTYs
+		// follow the terminal pane, which hides independently of it.
 		if msg.HideSidebar && !wasHidden {
-			a.sidebarTerminal.CloseAll()
 			if a.fileWatcher != nil {
 				a.unwatchAllWorkspaces()
 			}
 		} else if !msg.HideSidebar && wasHidden {
-			if a.activeWorkspace != nil {
-				if termCmd := a.sidebarTerminal.SetWorkspace(a.activeWorkspace); termCmd != nil {
-					sidebarCmds = append(sidebarCmds, termCmd)
+			if a.activeWorkspace != nil && !a.activeWorkspace.Archived() {
+				sidebarCmds = append(sidebarCmds, a.requestGitStatus(a.activeWorkspace.PrimaryWorktreeRoot()))
+				if a.fileWatcher != nil {
+					_ = a.fileWatcher.Watch(a.activeWorkspace.PrimaryWorktreeRoot())
 				}
-				if !a.activeWorkspace.Archived() {
-					sidebarCmds = append(sidebarCmds, a.requestGitStatus(a.activeWorkspace.PrimaryWorktreeRoot()))
-					if a.fileWatcher != nil {
-						_ = a.fileWatcher.Watch(a.activeWorkspace.PrimaryWorktreeRoot())
-					}
-				}
+			}
+		}
+		if msg.HideTerminal && !terminalWasHidden {
+			a.sidebarTerminal.CloseAll()
+		} else if !msg.HideTerminal && terminalWasHidden && a.activeWorkspace != nil {
+			if termCmd := a.sidebarTerminal.SetWorkspace(a.activeWorkspace); termCmd != nil {
+				sidebarCmds = append(sidebarCmds, termCmd)
 			}
 		}
 
