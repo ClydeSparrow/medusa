@@ -101,6 +101,11 @@ type Workspace struct {
 	// Note
 	Note  string `json:"note,omitempty"`
 	Group string `json:"group,omitempty"` // User-assigned group label; empty = ungrouped
+	// Order is the manual position within the sidebar section, 1-based; 0 means
+	// "never moved" and falls back to the Created ordering. It lives on the
+	// workspace rather than in a config map because the workspace ID is derived
+	// from its root path, which a rename changes.
+	Order int `json:"order,omitempty"`
 
 	// Lifecycle
 	Status        WorkspaceStatus `json:"status"`

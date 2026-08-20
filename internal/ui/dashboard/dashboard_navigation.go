@@ -308,6 +308,51 @@ func (m *Model) handleDelete() tea.Cmd {
 	return nil
 }
 
+// handleMove moves the row under the cursor by delta positions: a workspace
+// within its own section, or a whole group among the other groups. Moves clamp
+// at the section boundaries, so a workspace never changes group this way.
+func (m *Model) handleMove(delta int) tea.Cmd {
+	if delta == 0 || m.cursor >= len(m.rows) {
+		return nil
+	}
+
+	row := m.rows[m.cursor]
+	switch {
+	case row.Type == RowWorkspace && row.Workspace != nil:
+		if row.Workspace.Archived() || row.Workspace.IsOrphaned() {
+			return nil // those sections order themselves
+		}
+		ws := row.Workspace
+		return func() tea.Msg {
+			return messages.MoveWorkspace{Workspace: ws, Delta: delta}
+		}
+	case row.Type == RowSectionHeader && row.IsUserGroup:
+		label := labelToKey(row.Label)
+		order := m.GroupOrder()
+		return func() tea.Msg {
+			return messages.MoveGroup{Label: label, Order: order, Delta: delta}
+		}
+	}
+
+	return nil
+}
+
+// handleShowJournal opens the journal of the group header under the cursor.
+// Ungrouped is a display bucket rather than a label, so it has no journal.
+func (m *Model) handleShowJournal() tea.Cmd {
+	if m.cursor < 0 || m.cursor >= len(m.rows) {
+		return nil
+	}
+	row := m.rows[m.cursor]
+	if row.Type != RowSectionHeader || !row.IsUserGroup || row.Label == ungroupedLabel {
+		return nil
+	}
+	label := labelToKey(row.Label)
+	return func() tea.Msg {
+		return messages.ShowGroupJournal{Label: label}
+	}
+}
+
 // handleSetProfile opens the profile dialog for the current workspace
 func (m *Model) handleSetProfile() tea.Cmd {
 	if m.cursor >= len(m.rows) {

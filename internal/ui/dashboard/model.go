@@ -94,6 +94,7 @@ type Model struct {
 	toolbarIndex    int             // Focused toolbar action index
 	wsButtonHits    []wsButtonHit   // clickable action buttons of the currently selected workspace row
 	collapsedGroups map[string]bool // Group label ("" = Ungrouped) → collapsed
+	groupOrder      []string        // Manually ordered group labels ("" = Ungrouped); others follow alphabetically
 
 	// Loading state
 	creatingWorkspaces map[string]*data.Workspace // Workspaces currently being created
@@ -192,6 +193,19 @@ func (m *Model) SetCollapsedGroups(cg map[string]bool) {
 		cg = make(map[string]bool)
 	}
 	m.collapsedGroups = cg
+}
+
+// SetGroupOrder replaces the manual group order (called from App when config
+// loads and after a group move).
+func (m *Model) SetGroupOrder(order []string) {
+	m.groupOrder = order
+}
+
+// GroupOrder returns the section keys ("" = Ungrouped) as currently displayed,
+// including groups with no manual position yet. Callers persisting a reorder
+// use this as the base so the untouched groups keep the positions the user sees.
+func (m *Model) GroupOrder() []string {
+	return m.groupLabels()
 }
 
 // SetShowKeymapHints controls whether helper text is rendered.

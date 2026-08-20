@@ -29,6 +29,7 @@ type UISettings struct {
 	IDE                          string          // Remembered IDE install launch path (.app bundle on macOS, binary on Linux)
 	CompoundApprove              bool            // Auto-approve compound Bash commands via hook
 	CollapsedGroups              map[string]bool // Dashboard group collapse state, keyed by group label ("" = Ungrouped)
+	GroupOrder                   []string        // Manual sidebar group order ("" = Ungrouped); labels absent from it stay alphabetical, after these
 }
 
 func defaultUISettings() UISettings {
@@ -49,6 +50,7 @@ func defaultUISettings() UISettings {
 		NotificationSound:  "",
 		CompoundApprove:    true,
 		CollapsedGroups:    nil,
+		GroupOrder:         nil,
 	}
 }
 
@@ -83,6 +85,7 @@ func loadUISettings(path string) UISettings {
 			IDE                          *string         `json:"ide"`
 			CompoundApprove              *bool           `json:"compound_approve"`
 			CollapsedGroups              map[string]bool `json:"collapsed_groups"`
+			GroupOrder                   []string        `json:"group_order"`
 		} `json:"ui"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -154,6 +157,9 @@ func loadUISettings(path string) UISettings {
 	if raw.UI.CollapsedGroups != nil {
 		settings.CollapsedGroups = raw.UI.CollapsedGroups
 	}
+	if raw.UI.GroupOrder != nil {
+		settings.GroupOrder = raw.UI.GroupOrder
+	}
 	return settings
 }
 
@@ -194,6 +200,7 @@ func saveUISettings(path string, settings UISettings) error {
 	ui["ide"] = settings.IDE
 	ui["compound_approve"] = settings.CompoundApprove
 	ui["collapsed_groups"] = settings.CollapsedGroups
+	ui["group_order"] = settings.GroupOrder
 	payload["ui"] = ui
 
 	data, err := json.MarshalIndent(payload, "", "  ")

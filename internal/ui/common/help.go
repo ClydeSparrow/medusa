@@ -98,6 +98,8 @@ func defaultHelpSections() []HelpSection {
 			Bindings: []HelpBinding{
 				{"q", "Quit"},
 				{"j/k", "Navigate up/down"},
+				{"J/K", "Move workspace or group up/down"},
+				{"N", "Group journal (on a group header)"},
 				{"Enter", "Activate worktree"},
 				{"S", "Toggle status"},
 				{"D", "Delete worktree / remove workspace"},

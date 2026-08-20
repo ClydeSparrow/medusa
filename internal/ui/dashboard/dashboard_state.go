@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"sort"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -94,11 +93,16 @@ func (m *Model) SetWorkspaceDeleting(root string, deleting bool) tea.Cmd {
 
 // rebuildRows rebuilds the row list from workspaces
 func (m *Model) rebuildRows() {
-	// Remember the workspace at the current cursor so we can re-anchor after rebuild.
-	var prevCursorRoot string
+	// Remember the row at the current cursor so we can re-anchor after rebuild.
+	// Group headers are anchored as well as workspaces: without it, moving a
+	// group leaves the cursor on whatever row inherits the old index.
+	var prevCursorRoot, prevCursorGroup string
 	if m.cursor >= 0 && m.cursor < len(m.rows) {
-		if row := m.rows[m.cursor]; row.Type == RowWorkspace && row.Workspace != nil {
+		switch row := m.rows[m.cursor]; {
+		case row.Type == RowWorkspace && row.Workspace != nil:
 			prevCursorRoot = row.Workspace.Root()
+		case row.Type == RowSectionHeader && row.IsUserGroup:
+			prevCursorGroup = row.Label
 		}
 	}
 
@@ -152,40 +156,25 @@ func (m *Model) rebuildRows() {
 		groupMembers[ws.Group] = append(groupMembers[ws.Group], ws)
 	}
 
-	// Group order: alphabetical by label, case-insensitive, with a case-sensitive
-	// tiebreak for determinism. Deliberately a function of the label alone —
-	// ordering by member timestamps made a group's position depend on which of
-	// its members were live, so archiving a group's oldest workspace reshuffled
-	// the sidebar.
-	groupOrder := make([]string, 0, len(groupMembers))
+	if len(ungrouped) > 0 {
+		groupMembers[""] = ungrouped
+	}
+
+	// Sections come out in the user's manual order first, then alphabetically —
+	// see orderedGroupLabels. The Ungrouped pseudo-section is a section like any
+	// other so it can be moved too; unmoved, it stays last.
+	labels := make([]string, 0, len(groupMembers))
 	for g := range groupMembers {
-		groupOrder = append(groupOrder, g)
+		labels = append(labels, g)
 	}
-	sort.SliceStable(groupOrder, func(i, j int) bool {
-		li, lj := strings.ToLower(groupOrder[i]), strings.ToLower(groupOrder[j])
-		if li == lj {
-			return groupOrder[i] < groupOrder[j]
+	for _, key := range orderedGroupLabels(labels, m.groupOrder) {
+		members := groupMembers[key]
+		data.SortByOrder(members)
+		label := key
+		if key == "" {
+			label = ungroupedLabel
 		}
-		return li < lj
-	})
-
-	// Within-section sort: Created ascending, so the oldest workspace sits at the
-	// top of its group. Ties broken by name to keep output deterministic. Used for
-	// named groups and the Ungrouped section alike.
-	sortMembers := func(members []*data.Workspace) {
-		sort.SliceStable(members, func(i, j int) bool {
-			if members[i].Created.Equal(members[j].Created) {
-				return members[i].Name < members[j].Name
-			}
-			return members[i].Created.Before(members[j].Created)
-		})
-	}
-
-	// Emit named groups in alphabetical order.
-	for _, label := range groupOrder {
-		members := groupMembers[label]
-		sortMembers(members)
-		collapsed := m.collapsedGroups[label]
+		collapsed := m.collapsedGroups[key]
 		header := Row{
 			Type:        RowSectionHeader,
 			Label:       label,
@@ -198,29 +187,6 @@ func (m *Model) rebuildRows() {
 		m.rows = append(m.rows, header)
 		if !collapsed {
 			for _, ws := range members {
-				m.rows = append(m.rows, Row{Type: RowWorkspace, Workspace: ws})
-			}
-		}
-		m.rows = append(m.rows, Row{Type: RowSpacer})
-	}
-
-	// Ungrouped pseudo-section: always rendered when ungrouped workspaces exist,
-	// so the group structure is visible even before any named group is created.
-	if len(ungrouped) > 0 {
-		sortMembers(ungrouped)
-		collapsed := m.collapsedGroups[""]
-		header := Row{
-			Type:        RowSectionHeader,
-			Label:       ungroupedLabel,
-			IsUserGroup: true,
-			Collapsed:   collapsed,
-		}
-		if collapsed {
-			header.MemberCount = len(ungrouped)
-		}
-		m.rows = append(m.rows, header)
-		if !collapsed {
-			for _, ws := range ungrouped {
 				m.rows = append(m.rows, Row{Type: RowWorkspace, Workspace: ws})
 			}
 		}
@@ -257,18 +223,22 @@ func (m *Model) rebuildRows() {
 		m.rows = append(m.rows, Row{Type: RowSectionHeader, Label: "archived-footer"})
 	}
 
-	// Try to re-anchor cursor to the previously selected workspace.
-	if prevCursorRoot != "" {
+	// Try to re-anchor cursor to the previously selected workspace or group.
+	if prevCursorRoot != "" || prevCursorGroup != "" {
 		found := false
 		for i, row := range m.rows {
-			if row.Type == RowWorkspace && row.Workspace != nil && row.Workspace.Root() == prevCursorRoot {
-				m.cursor = i
-				found = true
-				break
+			switch {
+			case prevCursorRoot != "" && row.Type == RowWorkspace && row.Workspace != nil && row.Workspace.Root() == prevCursorRoot:
+			case prevCursorGroup != "" && row.Type == RowSectionHeader && row.IsUserGroup && row.Label == prevCursorGroup:
+			default:
+				continue
 			}
+			m.cursor = i
+			found = true
+			break
 		}
 		if !found {
-			// Workspace was removed — clamp index so it lands on a neighbor.
+			// Row was removed — clamp index so it lands on a neighbor.
 			if m.cursor >= len(m.rows) {
 				m.cursor = len(m.rows) - 1
 			}
@@ -284,7 +254,7 @@ func (m *Model) rebuildRows() {
 			}
 		}
 	} else {
-		// No previous workspace — just clamp.
+		// No previous anchor — just clamp.
 		if m.cursor >= len(m.rows) {
 			m.cursor = len(m.rows) - 1
 		}
