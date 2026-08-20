@@ -15,11 +15,10 @@ import (
 // viewMonitorMode renders monitor mode using layer-based compositing.
 func (a *App) viewMonitorMode() tea.View {
 	view := tea.View{
-		AltScreen:            true,
-		MouseMode:            tea.MouseModeCellMotion,
-		BackgroundColor:      common.ColorBackground,
-		ForegroundColor:      common.ColorForeground,
-		KeyboardEnhancements: tea.KeyboardEnhancements{ReportEventTypes: true},
+		AltScreen:       true,
+		MouseMode:       tea.MouseModeCellMotion,
+		BackgroundColor: common.ColorBackground,
+		ForegroundColor: common.ColorForeground,
 	}
 
 	// Create canvas at screen dimensions
