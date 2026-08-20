@@ -22,6 +22,19 @@ const (
 	syncEnd   = "\x1b[?2026l"
 )
 
+// No tea.View here asks for KeyboardEnhancements.ReportEventTypes.
+//
+// With that flag the terminal reports key releases as well as presses. Medusa
+// consumes no release event, and ultraviolet mis-decodes the release form of
+// the CSI "~" keys — Delete, Insert, PgUp/PgDn, Home/End, F-keys — as a second
+// *press*: parseKittyKeyboardExt looks for the event type in the third CSI
+// parameter (the `CSI 1;mod:evt <final>` cursor-key shape), but the tilde form
+// is `CSI 3;mod:evt ~`, whose event type rides on the second. `CSI 3;1:3~`
+// therefore decodes as KeyPressEvent{delete}, indistinguishable from the press,
+// so one Delete keystroke deletes two characters in the agent. Only requesting
+// key disambiguation (which bubbletea always enables) avoids it. Repeat still
+// works — the terminal's own auto-repeat resends the press sequence.
+
 // View renders the application using layer-based composition.
 // This uses lipgloss Canvas to compose layers directly, enabling ultraviolet's
 // cell-level differential rendering for optimal performance.
@@ -45,7 +58,6 @@ func (a *App) view() tea.View {
 		view.MouseMode = tea.MouseModeCellMotion
 		view.BackgroundColor = common.ColorBackground
 		view.ForegroundColor = common.ColorForeground
-		view.KeyboardEnhancements.ReportEventTypes = true
 		return view
 	}
 
@@ -87,12 +99,12 @@ func (a *App) fallbackView() tea.View {
 // viewLayerBased renders the application using lipgloss Canvas composition.
 // This enables ultraviolet to perform cell-level differential updates.
 func (a *App) viewLayerBased() tea.View {
+	// ReportEventTypes stays off — see the note above View.
 	view := tea.View{
-		AltScreen:            true,
-		MouseMode:            tea.MouseModeCellMotion,
-		BackgroundColor:      common.ColorBackground,
-		ForegroundColor:      common.ColorForeground,
-		KeyboardEnhancements: tea.KeyboardEnhancements{ReportEventTypes: true},
+		AltScreen:       true,
+		MouseMode:       tea.MouseModeCellMotion,
+		BackgroundColor: common.ColorBackground,
+		ForegroundColor: common.ColorForeground,
 	}
 
 	// Create canvas at screen dimensions
