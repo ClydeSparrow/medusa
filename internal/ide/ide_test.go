@@ -2,6 +2,7 @@ package ide
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -13,7 +14,24 @@ func mkBundle(t *testing.T, dir, name string) {
 	}
 }
 
+// stubLookPath makes CLI resolution deterministic: only cmds resolve, to
+// "/stub/<cmd>".
+func stubLookPath(t *testing.T, cmds ...string) {
+	t.Helper()
+	prev := lookPath
+	t.Cleanup(func() { lookPath = prev })
+	lookPath = func(file string) (string, error) {
+		for _, c := range cmds {
+			if c == file {
+				return filepath.Join("/stub", file), nil
+			}
+		}
+		return "", exec.ErrNotFound
+	}
+}
+
 func TestDetectMacGroupsByIDESystemBeforeUser(t *testing.T) {
+	stubLookPath(t)
 	sys := t.TempDir()
 	usr := t.TempDir()
 	mkBundle(t, sys, "Cursor.app")
@@ -36,6 +54,47 @@ func TestDetectMacGroupsByIDESystemBeforeUser(t *testing.T) {
 	}
 	if got[0].LaunchPath != filepath.Join(sys, "Cursor.app") {
 		t.Errorf("LaunchPath = %q, want bundle path", got[0].LaunchPath)
+	}
+}
+
+func TestDetectMacFindsToolboxNestedBundles(t *testing.T) {
+	stubLookPath(t, "pycharm")
+	usr := t.TempDir()
+	toolbox := filepath.Join(usr, "JetBrains Toolbox")
+	mkBundle(t, toolbox, "PyCharm.app")
+
+	got := detectMac([]scanDir{{usr, "User"}, {toolbox, "Toolbox"}})
+
+	if len(got) != 1 {
+		t.Fatalf("want 1 install, got %d: %+v", len(got), got)
+	}
+	if got[0].Name != "PyCharm" || got[0].Location != "Toolbox" {
+		t.Errorf("got[0] = %+v, want PyCharm/Toolbox", got[0])
+	}
+	if got[0].LaunchPath != filepath.Join(toolbox, "PyCharm.app") {
+		t.Errorf("LaunchPath = %q, want nested bundle path", got[0].LaunchPath)
+	}
+	// The Toolbox bundle is a stub that drops the folder, so the CLI launcher
+	// must win.
+	if got[0].CLIPath != "/stub/pycharm" {
+		t.Errorf("CLIPath = %q, want the $PATH launcher", got[0].CLIPath)
+	}
+}
+
+func TestOpenArgsPreferCLILauncher(t *testing.T) {
+	withCLI := Install{Name: "PyCharm", LaunchPath: "/Applications/PyCharm.app", CLIPath: "/usr/local/bin/pycharm"}
+	cmd := openCommand(withCLI, "/repo")
+	if cmd.Path != "/usr/local/bin/pycharm" || len(cmd.Args) != 2 || cmd.Args[1] != "/repo" {
+		t.Errorf("cmd = %q %q, want the launcher with the folder", cmd.Path, cmd.Args)
+	}
+
+	noCLI := Install{Name: "Zed", LaunchPath: "/Applications/Zed.app"}
+	cmd = openCommand(noCLI, "/repo")
+	if filepath.Base(cmd.Path) == "pycharm" {
+		t.Fatalf("unexpected launcher %q", cmd.Path)
+	}
+	if last := cmd.Args[len(cmd.Args)-1]; last != "/repo" {
+		t.Errorf("last arg = %q, want the folder", last)
 	}
 }
 

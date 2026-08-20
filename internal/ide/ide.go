@@ -13,28 +13,31 @@ type Install struct {
 	Name       string // display name, e.g. "Cursor"
 	Location   string // "System" or "User" (macOS); the $PATH directory (Linux)
 	LaunchPath string // .app bundle path (macOS) or binary path (Linux)
+	CLIPath    string // macOS only: the IDE's own $PATH launcher, when it has one
 }
 
-// macBundle maps a macOS .app bundle file name to its display name. Distinct
-// editions (e.g. PyCharm CE) get distinct display names so that "same IDE"
-// only ever differs by install location, never by edition.
+// macBundle maps a macOS .app bundle file name to its display name and to the
+// CLI launcher the IDE installs on $PATH. Distinct editions (e.g. PyCharm CE)
+// get distinct display names so that "same IDE" only ever differs by install
+// location, never by edition.
 type macBundle struct {
 	file string
 	name string
+	cli  string
 }
 
 // macBundles is the macOS detection registry, in list-priority order.
 var macBundles = []macBundle{
-	{"Cursor.app", "Cursor"},
-	{"Visual Studio Code.app", "Visual Studio Code"},
-	{"Zed.app", "Zed"},
-	{"PyCharm.app", "PyCharm"},
-	{"PyCharm CE.app", "PyCharm CE"},
-	{"IntelliJ IDEA.app", "IntelliJ IDEA"},
-	{"IntelliJ IDEA CE.app", "IntelliJ IDEA CE"},
-	{"WebStorm.app", "WebStorm"},
-	{"GoLand.app", "GoLand"},
-	{"Sublime Text.app", "Sublime Text"},
+	{"Cursor.app", "Cursor", "cursor"},
+	{"Visual Studio Code.app", "Visual Studio Code", "code"},
+	{"Zed.app", "Zed", "zed"},
+	{"PyCharm.app", "PyCharm", "pycharm"},
+	{"PyCharm CE.app", "PyCharm CE", "pycharm"},
+	{"IntelliJ IDEA.app", "IntelliJ IDEA", "idea"},
+	{"IntelliJ IDEA CE.app", "IntelliJ IDEA CE", "idea"},
+	{"WebStorm.app", "WebStorm", "webstorm"},
+	{"GoLand.app", "GoLand", "goland"},
+	{"Sublime Text.app", "Sublime Text", "subl"},
 }
 
 // pathCommands is the Linux detection registry (CLI command names), in
@@ -58,20 +61,27 @@ func DetectInstalls() []Install {
 		return detectMac([]scanDir{
 			{"/Applications", "System"},
 			{filepath.Join(home, "Applications"), "User"},
+			// JetBrains Toolbox installs its IDEs into a subdirectory rather
+			// than ~/Applications itself, so a plain user scan misses them.
+			{filepath.Join(home, "Applications", "JetBrains Toolbox"), "Toolbox"},
 		})
 	}
 	return detectPath(filepath.SplitList(os.Getenv("PATH")))
 }
+
+// lookPath resolves a CLI launcher; a variable so tests can stub $PATH lookups.
+var lookPath = exec.LookPath
 
 // detectMac scans dirs (in the given order) for known .app bundles, iterating
 // the registry outer and dirs inner so installs group by IDE.
 func detectMac(dirs []scanDir) []Install {
 	var installs []Install
 	for _, b := range macBundles {
+		cli, _ := lookPath(b.cli)
 		for _, d := range dirs {
 			p := filepath.Join(d.path, b.file)
 			if info, err := os.Stat(p); err == nil && info.IsDir() {
-				installs = append(installs, Install{Name: b.name, Location: d.location, LaunchPath: p})
+				installs = append(installs, Install{Name: b.name, Location: d.location, LaunchPath: p, CLIPath: cli})
 			}
 		}
 	}
@@ -108,19 +118,31 @@ func DisplayLabel(installs []Install, i int) string {
 	return name
 }
 
-// Open opens folder in the given install. macOS launches the bundle via `open
-// -a`; other platforms exec the binary directly. The child is reaped in the
-// background to avoid leaking resources.
+// Open opens folder in the given install. It prefers the IDE's own CLI
+// launcher: `open -a` hands the folder to LaunchServices as a document, which
+// a JetBrains Toolbox bundle silently drops — that bundle is a stub whose
+// executable only forwards to the Toolbox-managed install, so the IDE starts
+// with whatever project it had last. The launcher script opens the folder as a
+// project. Without one, macOS falls back to `open -a` and other platforms exec
+// the binary directly. The child is reaped in the background to avoid leaking
+// resources.
 func Open(install Install, folder string) error {
-	var cmd *exec.Cmd
-	if runtime.GOOS == "darwin" {
-		cmd = exec.Command("open", "-a", install.LaunchPath, folder)
-	} else {
-		cmd = exec.Command(install.LaunchPath, folder)
-	}
+	cmd := openCommand(install, folder)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+// openCommand builds the launch command for Open.
+func openCommand(install Install, folder string) *exec.Cmd {
+	switch {
+	case install.CLIPath != "":
+		return exec.Command(install.CLIPath, folder)
+	case runtime.GOOS == "darwin":
+		return exec.Command("open", "-a", install.LaunchPath, folder)
+	default:
+		return exec.Command(install.LaunchPath, folder)
+	}
 }
