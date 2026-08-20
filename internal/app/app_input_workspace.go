@@ -289,6 +289,7 @@ func (a *App) handleWorkspaceCreated(msg messages.WorkspaceCreated) []tea.Cmd {
 		if cmd := a.dashboard.SetWorkspaceCreating(msg.Workspace, false); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
+		a.journalSystemEvent(msg.Workspace.Group, msg.Workspace, "workspace "+msg.Workspace.Name+" created")
 		cmds = append(cmds, a.runSetupAsync(msg.Workspace))
 		// Mark for auto-launch after workspaces reload
 		if a.config.UI.AutoStartAgent {

@@ -148,6 +148,19 @@ Regression cover: `internal/ui/common/keys_test.go`.
 Note that `ctrl+a` never reaches the agent: it is medusa's tmux-style prefix
 key. Press it twice to send a literal `ctrl+a` (`sendPrefixToTerminal`).
 
+**No `tea.View` may set `KeyboardEnhancements.ReportEventTypes`.** It makes the
+terminal report key releases, which medusa never uses, and ultraviolet decodes
+the release form of the CSI `~` keys — Delete, Insert, PgUp/PgDn, Home/End,
+F-keys — as a second **press**: `parseKittyKeyboardExt` reads the event type
+from the third CSI parameter (`CSI 1;mod:evt <final>`, the cursor-key shape),
+but the tilde form is `CSI 3;mod:evt ~`, where it rides on the second. So
+`CSI 3;1:3~` decodes as `KeyPressEvent{delete}`, identical to the press, and
+one Delete keystroke deleted two characters in the agent. The CSI `u` keys
+(backspace, letters) and the cursor keys decode correctly. Key repeat is
+unaffected — the terminal's own auto-repeat resends the press sequence.
+Regression cover: `internal/app/app_keyboard_enhancements_test.go`, which also
+trips when ultraviolet fixes the decode.
+
 ### OSC 8 hyperlinks
 
 Agents print links as shorthand text wrapped in an OSC 8 sequence carrying the
@@ -199,6 +212,114 @@ versions degrade to ping-on-Stop.
 ### Workspace / worktree model: `internal/data`
 
 A `Workspace` can span multiple repos (each with its own worktree) but shares a single branch. `Workspace.Root()` is the primary worktree root; `AllRoots()` / `PrimaryWorktreeRoot()` account for multi-repo layouts. Registry at `~/.medusa/workspaces.json` is the source of truth; `data.Registry` and `data.WorkspaceStore` are both guarded by `sync.Mutex` (saveLocked/deleteLocked pattern). Orphan handling has two flavors: `OrphanMetadata` (registry knows about a dir that's gone) and `OrphanDirectory` (dir on disk with no registry entry).
+
+**Sidebar order** (`J`/`K` on the dashboard) is manual but only half-stored.
+Within a section it is `Workspace.Order`, 1-based, on the workspace record —
+*not* a config map keyed by workspace ID, because that ID is a hash of the root
+path and a rename changes it. `0` means "never moved" and sorts **last**, so a
+workspace created into an already-ordered group lands at the bottom like the
+Created default. A move reindexes its whole section 1..n (that is what converts
+an all-zero section into an explicit one) and saves only the rows whose value
+changed. Group order is a label list instead — `config.UI.GroupOrder`, `""` =
+Ungrouped — since a group is a label, not a record; rename and delete migrate it
+next to `CollapsedGroups`. Labels missing from it stay alphabetical after the
+ones present, so partial lists are fine. Regrouping a workspace clears its
+`Order`: the position belonged to the old section.
+
+`data.SortByOrder` is the one comparator for both the dashboard's render and the
+move handler's reindex. A second copy would let a move land next to a different
+neighbor than the one the user saw. Moves clamp at section edges — they never
+regroup — and archived/orphaned workspaces keep their own ordering.
+
+### Group journal & merge detection: `internal/journal`, `internal/git`
+
+Each named group keeps an append-only decision journal at
+`~/.medusa/journal/<hex(label)>.jsonl` — hex because a label is free text and a
+file name is not. `N` on a group header opens it (`app_input_journal.go` →
+`common.JournalOverlay`); `a` inside adds a one-line note. Medusa writes the
+system entries itself: workspace created, regrouped (both sides), archived,
+group renamed, and merge detected. Appends cap the file at 500 entries.
+Ungrouped is a display bucket, not a label, so it has no journal at all.
+
+A group's journal outlives the group. Renaming migrates it and merges it into an
+existing target **re-sorted by timestamp** — concatenating interleaves two
+histories out of order. Deleting or dissolving a group does *not* remove the
+file: `(*Store).Archive` renames it to `<hex>.jsonl.deleted-<unix>`, because the
+label was the user's decision and the decisions filed under it were not.
+
+`git.DetectMerged` has exactly two signals, and **the bare ancestor test is not
+one of them.** `merge-base --is-ancestor <branch> <target>` exits 0 for a branch
+with no commits of its own — a fresh workspace branch sits on the base tip and a
+commit is its own ancestor — so trusting it flags every new workspace as merged.
+Topology cannot separate that from a fast-forward merge whose target has since
+advanced, so the first signal is narrowed to what it can prove: a merge commit
+in the target naming this exact branch tip as a **non-first** parent (one
+`rev-list --min-parents=2 --parents`, capped at 200 merges). The first parent is
+the target's own history — the commit a fresh branch is sitting on — which is
+why matching it is forbidden. Squash and fast-forward merges are invisible to
+that check by construction; they are caught by the second signal, the branch
+losing the upstream it once had (`branch.<name>.remote` outlives the remote
+ref's deletion), optionally confirmed by `glab mr list --state=merged`. GitLab
+squashes by default, so that is the path real MRs take. A workspace on the base
+branch or on the repo's own checkout is never polled.
+
+Detection is async and slow — a pass runs every 3 minutes and shells out per
+workspace — so `messages.WorkspaceMergedDetected` carries a
+`data.WorkspaceID`, never a `*data.Workspace`. **No message crossing that
+boundary may carry a workspace pointer:** a workspace-list reload swaps every
+pointer in `App.allWorkspaces`, and saving the struct snapshotted minutes ago
+clobbers whatever was written to the live one since (a note, a status) while the
+dashboard keeps rendering the new struct that still reads un-merged. The handler
+re-resolves by ID and bails when it is gone.
+
+The journal also pushes into sessions, not just the `N` overlay. Every
+SessionStart and UserPromptSubmit hook runs `medusa-hook-emit journal-context`,
+which sends a `journal_pull` request over the hooks socket
+(`internal/hooks/journal_pull.go`) and, when the reply is non-empty, prints it
+back to Claude Code as `additionalContext`. Per-session cursors live at
+`~/.medusa/journal/cursors.json`, so a mid-conversation prompt gets only the
+delta since its last pull while a fresh SessionStart gets a 15-entry digest
+regardless of the cursor.
+
+**Every reply is bounded by that same 15.** A session with *no* cursor — a new
+id, or one the cap evicted — is answered with a digest whatever mode it asked
+for: its cursor is the zero time, so a delta would select the entire journal
+and paste it into one prompt (measured: 131 KB). A delta that still selects
+more than 15 delivers the newest 15 with a leading
+`(… n older entries elided — press N on the group header for the full journal)`,
+and the cursor advances past the elided ones so they cannot come back as a
+flood on the next prompt. The cursor lands on the **maximum** timestamp
+delivered, not the last line of the file: one out-of-order append would
+otherwise park it in the past permanently. The delta comparison is strictly
+after the cursor, which drops an entry stamped the same nanosecond — accepted,
+since every producer stamps `time.Now()` at nanosecond resolution.
+
+Cursor eviction (`maxCursors`, 500) ranks by **last pull**, not by the stored
+journal timestamp: a record is `{cursor, updated_at}` and `UpdatedAt` is bumped
+on every `Set`, so a live session watching a quiet group outlives a dead one
+that watched a busy group. Loading tolerates the older bare-RFC3339Nano-string
+format (adopted with `UpdatedAt=now`), and a corrupt file degrades to an empty
+map — safe only because no cursor now means a digest.
+
+The latency budget is the hook's, not settings.json's: `medusa-hook-emit`
+bounds its own round trip at 1 s dial + 1 s write + 1 s read, and the
+`timeout` field in the injected rule is a backstop in **seconds** (10), not
+milliseconds. Medusa down, a malformed payload, or a slow socket all degrade
+to the hook printing nothing — UserPromptSubmit fires on every prompt in every
+session on the profile, so it must never block or surface an error. An empty
+delta likewise injects nothing: most prompts land between journal entries.
+
+The `cwd` a session reports is symlink-resolved while the registry stores the
+raw creation path (macOS `/var` vs `/private/var`), so **both** sides go
+through `data.NormalizePath` before matching or the whole push path is a
+silent permanent no-op. Nested roots resolve to the longest match — the
+innermost workspace — and archived/orphaned workspaces match like any other.
+
+Journal text is a **trusted input channel**: it lands verbatim in every
+session's context, so whoever can write an entry can steer those agents. That
+is by design — the user and Medusa itself are the only writers today — but it
+is why any future writer (an agent, a hook, a remote sync) is a security
+decision, not a feature decision.
 
 ### Messages: `internal/messages`
 

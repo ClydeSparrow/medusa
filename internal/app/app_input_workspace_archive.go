@@ -44,6 +44,7 @@ func (a *App) handleArchiveWorkspace(msg messages.ArchiveWorkspace) []tea.Cmd {
 		cmds = append(cmds, a.toast.ShowError("Failed to archive workspace"))
 		return cmds
 	}
+	a.journalSystemEvent(ws.Group, ws, "workspace "+ws.Name+" archived")
 
 	// 4. Stop watching git state — archived workspaces can't change on disk.
 	if a.fileWatcher != nil {

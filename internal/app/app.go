@@ -13,6 +13,7 @@ import (
 	"github.com/Skowt/medusa/internal/data"
 	"github.com/Skowt/medusa/internal/git"
 	"github.com/Skowt/medusa/internal/hooks"
+	"github.com/Skowt/medusa/internal/journal"
 	"github.com/Skowt/medusa/internal/logging"
 	"github.com/Skowt/medusa/internal/messages"
 	"github.com/Skowt/medusa/internal/permissions"
@@ -57,6 +58,7 @@ const (
 	DialogSetGroupForCreate   = "set_group_for_create"
 	DialogRenameGroup         = "rename_group"
 	DialogDeleteGroup         = "delete_group"
+	DialogJournalPost         = "journal_post"
 )
 
 // Prefix mode constants
@@ -133,6 +135,7 @@ type App struct {
 
 	// Overlays
 	helpOverlay     *common.HelpOverlay
+	journalOverlay  *common.JournalOverlay
 	toast           *common.ToastModel
 	profileManager  *common.ProfileManager
 	creationOverlay *common.ProgressOverlay
@@ -142,6 +145,7 @@ type App struct {
 	dialogDefaultName   string
 	dialogWorkspaceRoot string             // For commit dialog
 	dialogProfile       string             // For rename/delete profile dialogs
+	dialogJournalGroup  string             // Group whose journal the post dialog writes to
 	dialogCloseTabIdx   int                // For close tab confirmation
 	dialogRecents       []data.RecentEntry // Snapshot of recents for select dialog
 
@@ -186,6 +190,14 @@ type App struct {
 	// skillUsage serves the skill-usage dashboard. It stays idle until the
 	// toolbar's [U] button is pressed for the first time.
 	skillUsage *skillstats.Service
+
+	// journal appends per-group decision entries. Nil when the App was built
+	// by hand (tests, harness), so every use is nil-checked.
+	journal *journal.Store
+
+	// journalCursors tracks how far each Claude session has read its group's
+	// journal, for the journal_pull hook request (app_journal_pull.go).
+	journalCursors *journal.CursorStore
 
 	// Hooks socket server (Claude Code lifecycle events)
 	hooksServer         *hooks.Server
@@ -253,56 +265,6 @@ type App struct {
 	externalOnce     sync.Once
 }
 
-type drawableCache struct {
-	content  string
-	x, y     int
-	drawable *compositor.StringDrawable
-}
-
-func (c *drawableCache) get(content string, x, y int) *compositor.StringDrawable {
-	if content == "" {
-		c.content = ""
-		c.drawable = nil
-		return nil
-	}
-	if c.drawable != nil && c.content == content && c.x == x && c.y == y {
-		return c.drawable
-	}
-	c.content = content
-	c.x = x
-	c.y = y
-	c.drawable = compositor.NewStringDrawable(content, x, y)
-	return c.drawable
-}
-
-type borderCache struct {
-	x, y      int
-	width     int
-	height    int
-	focused   bool
-	themeID   common.ThemeID
-	drawables []*compositor.StringDrawable
-}
-
-func (c *borderCache) get(x, y, width, height int, focused bool) []*compositor.StringDrawable {
-	themeID := common.GetCurrentTheme().ID
-	if c.drawables != nil &&
-		c.x == x && c.y == y &&
-		c.width == width && c.height == height &&
-		c.focused == focused &&
-		c.themeID == themeID {
-		return c.drawables
-	}
-	c.x = x
-	c.y = y
-	c.width = width
-	c.height = height
-	c.focused = focused
-	c.themeID = themeID
-	c.drawables = borderDrawables(x, y, width, height, focused)
-	return c.drawables
-}
-
 func (a *App) markInput() {
 	a.lastInputAt = time.Now()
 	a.pendingInputLatency = true
@@ -358,6 +320,8 @@ func New(version, commit, date string) (*App, error) {
 		scripts:             scripts,
 		statusManager:       statusManager,
 		skillUsage:          newSkillUsageService(cfg),
+		journal:             journal.NewStore(cfg.Paths.JournalRoot),
+		journalCursors:      journal.NewCursorStore(cfg.Paths.JournalRoot),
 		fileWatcher:         fileWatcher,
 		fileWatcherCh:       fileWatcherCh,
 		fileWatcherErr:      fileWatcherErr,
@@ -408,6 +372,7 @@ func New(version, commit, date string) (*App, error) {
 	app.toast.SetStyles(app.styles)
 	app.helpOverlay.SetStyles(app.styles)
 	app.dashboard.SetCollapsedGroups(cfg.UI.CollapsedGroups)
+	app.dashboard.SetGroupOrder(cfg.UI.GroupOrder)
 	app.layout.SetSidebarHidden(cfg.UI.HideSidebar)
 	app.layout.SetTerminalHidden(cfg.UI.HideTerminal)
 	app.setKeymapHintsEnabled(cfg.UI.ShowKeymapHints)
@@ -449,6 +414,7 @@ func (a *App) Init() tea.Cmd {
 		a.startGitStatusTicker(),
 		a.startPTYWatchdog(),
 		a.startTmuxSyncTicker(),
+		a.startMergePoller(),
 		a.checkTmuxAvailable(),
 		a.startFileWatcher(),
 		a.startPermissionWatcher(),

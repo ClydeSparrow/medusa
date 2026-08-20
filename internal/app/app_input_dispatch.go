@@ -70,6 +70,12 @@ func (a *App) routeSystemMsg(msg tea.Msg, cmds *[]tea.Cmd) bool {
 		} else {
 			*cmds = append(*cmds, a.toast.ShowSuccess("Orphan cleaned up"))
 		}
+	case mergePollTick:
+		*cmds = append(*cmds, a.handleMergePollTick()...)
+	case messages.WorkspaceMergedDetected:
+		if cmd := a.handleWorkspaceMergedDetected(msg); cmd != nil {
+			*cmds = append(*cmds, cmd)
+		}
 	case messages.WorkspaceDeleteFailed:
 		if cmd := a.handleWorkspaceDeleteFailed(msg); cmd != nil {
 			*cmds = append(*cmds, cmd)
