@@ -57,6 +57,26 @@ func TestSaveLoadUISettingsCollapsedGroups(t *testing.T) {
 	}
 }
 
+func TestSaveLoadUISettingsGroupOrder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+
+	settings := defaultUISettings()
+	settings.GroupOrder = []string{"shipping-q2", "", "backlog"} // "" = Ungrouped
+	if err := saveUISettings(path, settings); err != nil {
+		t.Fatalf("saveUISettings: %v", err)
+	}
+
+	loaded := loadUISettings(path).GroupOrder
+	if len(loaded) != 3 {
+		t.Fatalf("group order = %v, want 3 entries", loaded)
+	}
+	for i, want := range settings.GroupOrder {
+		if loaded[i] != want {
+			t.Fatalf("group order = %v, want %v", loaded, settings.GroupOrder)
+		}
+	}
+}
+
 func TestUISettingsFullscreenDefaultsOn(t *testing.T) {
 	if !defaultUISettings().LastFullscreen {
 		t.Error("LastFullscreen should default to on")

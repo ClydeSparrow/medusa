@@ -125,6 +125,10 @@ func (m *Model) Update(msg tea.Msg) (*Model, tea.Cmd) {
 			return m, m.previewCurrentRow()
 		case key.Matches(msg, key.NewBinding(key.WithKeys("enter"))):
 			return m, m.handleEnter()
+		case key.Matches(msg, key.NewBinding(key.WithKeys("J"))):
+			return m, m.handleMove(1)
+		case key.Matches(msg, key.NewBinding(key.WithKeys("K"))):
+			return m, m.handleMove(-1)
 		case key.Matches(msg, key.NewBinding(key.WithKeys("D"))):
 			return m, m.handleDelete()
 		case key.Matches(msg, key.NewBinding(key.WithKeys("P"))):
@@ -137,6 +141,8 @@ func (m *Model) Update(msg tea.Msg) (*Model, tea.Cmd) {
 			return m, func() tea.Msg { return messages.RefreshDashboard{} }
 		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
 			return m, m.handleSetGroup()
+		case key.Matches(msg, key.NewBinding(key.WithKeys("N"))):
+			return m, m.handleShowJournal()
 		case key.Matches(msg, key.NewBinding(key.WithKeys("+"))):
 			return m, m.handleDuplicate()
 		case key.Matches(msg, key.NewBinding(key.WithKeys("space", "l", "h"))):

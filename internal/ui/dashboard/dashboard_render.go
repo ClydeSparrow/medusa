@@ -256,13 +256,20 @@ func (m *Model) helpLines(contentWidth int) []string {
 			items = append(items, m.helpItem("P", "profile"))
 			items = append(items, m.helpItem("g", "group"))
 			items = append(items, m.helpItem("+", "duplicate"))
+			if ws != nil && !ws.Archived() && !ws.IsOrphaned() {
+				items = append(items, m.helpItem("J/K", "move"))
+			}
 		}
 		if m.rows[m.cursor].Type == RowSectionHeader && m.rows[m.cursor].IsUserGroup {
 			items = append(items,
 				m.helpItem("enter/space", "toggle"),
 				m.helpItem("r", "rename"),
 				m.helpItem("D", "delete"),
+				m.helpItem("J/K", "move"),
 			)
+			if m.rows[m.cursor].Label != ungroupedLabel {
+				items = append(items, m.helpItem("N", "journal"))
+			}
 		}
 	}
 	items = append(items, m.helpItem("R", "refresh"))
