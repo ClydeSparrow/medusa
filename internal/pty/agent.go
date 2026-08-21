@@ -162,6 +162,13 @@ func (m *AgentManager) CreateAgentWithTags(ws *data.Workspace, agentType AgentTy
 		if m.config.UI.SyncProfilePlugins {
 			_ = config.SyncProfileSharedDirs(m.config.Paths.ProfilesRoot, ws.Profile)
 		}
+		// Re-assert medusa's activity hooks on every launch, not just at
+		// startup. The profile settings.json has other writers (Claude Code,
+		// plugin sync), so a hook set injected at startup can be clobbered
+		// mid-session; without this the agent stops reporting busy/idle and the
+		// dashboard spinner silently dies until the next medusa restart. Atomic
+		// and sequential with the sync above, so the two never race.
+		_ = config.InjectHooks(profileDir, m.config.Paths.HooksDir, config.ResolveHookEmitBinary())
 		// Inject global permissions into the profile if enabled
 		if m.config.UI.GlobalPermissions {
 			global, err := config.LoadGlobalPermissions(m.config.Paths.GlobalPermissionsPath)

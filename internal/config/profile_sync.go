@@ -51,9 +51,9 @@ func SyncProfileSharedDirs(profilesRoot, profileName string) error {
 		}
 	}
 
-	// Propagate enabledPlugins from the shared installed_plugins.json
-	// into this profile's settings.json so the agent activates them.
-	syncEnabledPlugins(sharedRoot, profileDir)
+	// Propagate enabledPlugins (and the user's status line) into this
+	// profile's settings.json so the agent activates them.
+	syncProfileSettingsFile(sharedRoot, profileDir)
 
 	return nil
 }
@@ -126,62 +126,98 @@ func UnsyncAllProfiles(profilesRoot string) error {
 	return nil
 }
 
-// syncEnabledPlugins reads the shared installed_plugins.json to discover
-// which plugins are installed, then ensures the profile's settings.json
-// has them listed under enabledPlugins. This is necessary because Claude
-// tracks plugin enablement in settings.json (outside the plugins/ dir).
-func syncEnabledPlugins(sharedRoot, profileDir string) {
-	installedPath := filepath.Join(sharedRoot, "plugins", "installed_plugins.json")
-	data, err := os.ReadFile(installedPath)
-	if err != nil {
-		return // No installed plugins to propagate.
+// syncProfileSettingsFile propagates two things Claude tracks in settings.json
+// but medusa owns the source of truth for: the enabledPlugins map (from the
+// shared installed_plugins.json) and the user's status line (from
+// ~/.claude/settings.json, since medusa launches Claude with CLAUDE_CONFIG_DIR
+// pointed at the profile, which otherwise never sees the global status line).
+//
+// It writes through readModifyWriteJSON — one atomic temp+rename pass that
+// preserves every key it does not touch. The previous plain os.WriteFile was
+// non-atomic and, running on every agent launch alongside medusa's other
+// settings writers and Claude Code itself, could persist a torn read that
+// dropped the injected hooks and the status line.
+func syncProfileSettingsFile(sharedRoot, profileDir string) {
+	enabled, hasPlugins := installedPluginKeys(sharedRoot)
+	statusLine := userStatusLine()
+	if !hasPlugins && statusLine == nil {
+		return // Nothing to propagate; leave the file untouched.
 	}
 
+	_ = readModifyWriteJSON(filepath.Join(profileDir, "settings.json"), func(settings map[string]any) {
+		if hasPlugins {
+			existingEnabled, _ := settings["enabledPlugins"].(map[string]any)
+			if existingEnabled == nil {
+				existingEnabled = make(map[string]any)
+			}
+			// Add newly installed; drop entries for uninstalled plugins.
+			for key := range enabled {
+				if _, exists := existingEnabled[key]; !exists {
+					existingEnabled[key] = true
+				}
+			}
+			for key := range existingEnabled {
+				if _, installed := enabled[key]; !installed {
+					delete(existingEnabled, key)
+				}
+			}
+			settings["enabledPlugins"] = existingEnabled
+		}
+		// Only assert the status line when the user has one globally; never
+		// clear a profile's existing line just because ~/.claude lacks it.
+		if statusLine != nil {
+			settings["statusLine"] = statusLine
+		}
+	})
+}
+
+// installedPluginKeys reads the shared installed_plugins.json. The bool reports
+// whether a usable registry was found — false means "don't touch enabledPlugins"
+// (a read error or empty registry), distinct from an empty key set.
+func installedPluginKeys(sharedRoot string) (map[string]bool, bool) {
+	data, err := os.ReadFile(filepath.Join(sharedRoot, "plugins", "installed_plugins.json"))
+	if err != nil {
+		return nil, false
+	}
 	var registry struct {
 		Plugins map[string]json.RawMessage `json:"plugins"`
 	}
 	if err := json.Unmarshal(data, &registry); err != nil || len(registry.Plugins) == 0 {
-		return
+		return nil, false
 	}
-
-	// Build the enabledPlugins map from installed plugin keys.
 	enabled := make(map[string]bool, len(registry.Plugins))
 	for key := range registry.Plugins {
 		enabled[key] = true
 	}
+	return enabled, true
+}
 
-	// Read existing settings.json (or start fresh).
-	settingsPath := filepath.Join(profileDir, "settings.json")
-	var settings map[string]any
-	if existing, err := os.ReadFile(settingsPath); err == nil {
-		_ = json.Unmarshal(existing, &settings)
+// userStatusLine returns the statusLine value from the user's global
+// ~/.claude/settings.json, or nil when absent or unreadable. It is copied
+// verbatim (a command/type object), so a ccstatusline-style pointer keeps
+// working inside profile-scoped sessions.
+func userStatusLine() any {
+	path := userClaudeSettingsPath()
+	if path == "" {
+		return nil
 	}
-	if settings == nil {
-		settings = make(map[string]any)
-	}
-
-	// Merge: preserve any existing enabledPlugins entries (e.g. explicitly
-	// disabled plugins) and add newly installed ones.
-	existingEnabled, _ := settings["enabledPlugins"].(map[string]any)
-	if existingEnabled == nil {
-		existingEnabled = make(map[string]any)
-	}
-	for key := range enabled {
-		if _, exists := existingEnabled[key]; !exists {
-			existingEnabled[key] = true
-		}
-	}
-	// Remove stale entries for plugins that have been uninstalled.
-	for key := range existingEnabled {
-		if _, installed := enabled[key]; !installed {
-			delete(existingEnabled, key)
-		}
-	}
-	settings["enabledPlugins"] = existingEnabled
-
-	out, err := json.MarshalIndent(settings, "", "  ")
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return
+		return nil
 	}
-	_ = os.WriteFile(settingsPath, out, 0644)
+	var settings map[string]any
+	if json.Unmarshal(data, &settings) != nil {
+		return nil
+	}
+	return settings["statusLine"]
+}
+
+// userClaudeSettingsPath locates the user's global Claude settings. A variable
+// so tests can point it at a temp file instead of the real ~/.claude.
+var userClaudeSettingsPath = func() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "settings.json")
 }
