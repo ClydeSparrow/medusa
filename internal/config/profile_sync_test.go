@@ -41,27 +41,11 @@ func mustEnabledPlugins(t *testing.T, settings map[string]any) map[string]any {
 
 func setupTestProfiles(t *testing.T) string {
 	t.Helper()
-	// Point the global-status-line source at a nonexistent path so plugin-sync
-	// tests are hermetic (never read the developer's real ~/.claude). Tests that
-	// exercise status-line propagation override it themselves.
-	stubUserStatusLine(t, "")
 	root := t.TempDir()
 	// Create shared dirs
 	mustMkdirAll(t, filepath.Join(root, "shared", "skills"))
 	mustMkdirAll(t, filepath.Join(root, "shared", "plugins"))
 	return root
-}
-
-// stubUserStatusLine points userClaudeSettingsPath at path for one test. An
-// empty path (or a nonexistent one) makes userStatusLine return nil.
-func stubUserStatusLine(t *testing.T, path string) {
-	t.Helper()
-	prev := userClaudeSettingsPath
-	t.Cleanup(func() { userClaudeSettingsPath = prev })
-	if path == "" {
-		path = filepath.Join(t.TempDir(), "no-such-settings.json")
-	}
-	userClaudeSettingsPath = func() string { return path }
 }
 
 func TestSyncFreshProfile(t *testing.T) {

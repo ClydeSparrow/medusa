@@ -19,6 +19,7 @@ type Paths struct {
 	HooksDir              string // ~/.medusa/hooks
 	JournalRoot           string // ~/.medusa/journal
 	MCPConfigPath         string // ~/.medusa/mcp/medusa.json
+	StatusLineScript      string // ~/.medusa/statusline.sh
 }
 
 // MedusaHome returns the base medusa directory. It respects the MEDUSA_HOME
@@ -56,6 +57,7 @@ func DefaultPaths() (*Paths, error) {
 		HooksDir:              filepath.Join(medusaHome, "hooks"),
 		JournalRoot:           filepath.Join(medusaHome, "journal"),
 		MCPConfigPath:         filepath.Join(medusaHome, "mcp", "medusa.json"),
+		StatusLineScript:      filepath.Join(medusaHome, "statusline.sh"),
 	}, nil
 }
 

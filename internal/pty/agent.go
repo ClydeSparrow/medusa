@@ -169,10 +169,10 @@ func (m *AgentManager) CreateAgentWithTags(ws *data.Workspace, agentType AgentTy
 		// dashboard spinner silently dies until the next medusa restart. Atomic
 		// and sequential with the sync above, so the two never race.
 		_ = config.InjectHooks(profileDir, m.config.Paths.HooksDir, config.ResolveHookEmitBinary())
-		// The user's global status line must be written into the worktree:
-		// Claude ignores statusLine from the CLAUDE_CONFIG_DIR profile, reading
-		// it only from project settings in the working directory.
-		_ = config.SyncWorkspaceStatusLine(ws.Root())
+		// The status line must be written into the worktree: Claude ignores
+		// statusLine from the CLAUDE_CONFIG_DIR profile, reading it only from
+		// project settings in the working directory.
+		_ = config.SyncWorkspaceStatusLine(ws.Root(), m.config.Paths.StatusLineScript)
 		// Inject global permissions into the profile if enabled
 		if m.config.UI.GlobalPermissions {
 			global, err := config.LoadGlobalPermissions(m.config.Paths.GlobalPermissionsPath)
