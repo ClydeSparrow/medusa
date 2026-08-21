@@ -3,56 +3,63 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-// The user's global status line lands in the workspace's project-scoped
-// settings.local.json (Claude ignores statusLine from the CLAUDE_CONFIG_DIR
-// profile), copied verbatim and without dragging other global keys along.
-func TestSyncWorkspaceStatusLineWritesProjectLocal(t *testing.T) {
-	globalPath := filepath.Join(t.TempDir(), "settings.json")
-	mustWriteFile(t, globalPath, []byte(`{
-	  "statusLine": {"type": "command", "command": "npx -y ccstatusline@latest", "padding": 0},
-	  "model": "opus"
-	}`))
-	stubUserStatusLine(t, globalPath)
-
-	wsRoot := t.TempDir()
-	if err := SyncWorkspaceStatusLine(wsRoot); err != nil {
-		t.Fatalf("SyncWorkspaceStatusLine: %v", err)
+func TestWriteStatusLineScript(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sub", "statusline.sh")
+	if err := WriteStatusLineScript(path); err != nil {
+		t.Fatalf("WriteStatusLineScript: %v", err)
 	}
-
-	settings := mustUnmarshalSettings(t, mustReadFile(t, filepath.Join(wsRoot, ".claude", "settings.local.json")))
-	sl, ok := settings["statusLine"].(map[string]any)
-	if !ok {
-		t.Fatalf("statusLine not written into workspace: %v", settings["statusLine"])
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("Stat: %v", err)
 	}
-	if sl["command"] != "npx -y ccstatusline@latest" {
-		t.Errorf("statusLine command = %v, want the ccstatusline pointer", sl["command"])
+	if info.Mode()&0o111 == 0 {
+		t.Errorf("script is not executable: %v", info.Mode())
 	}
-	if _, leaked := settings["model"]; leaked {
-		t.Errorf("only statusLine should be copied, not other global keys (model leaked)")
+	body := string(mustReadFile(t, path))
+	if !strings.Contains(body, "python3") || !strings.Contains(body, "context_window") {
+		t.Errorf("script body missing expected content")
 	}
 }
 
-// It preserves other project-local keys and no-ops when the user has no global
-// status line (never clearing an existing one).
-func TestSyncWorkspaceStatusLinePreservesAndSkips(t *testing.T) {
+// The status line lands in the workspace's project-scoped settings.local.json
+// (Claude ignores statusLine from the CLAUDE_CONFIG_DIR profile), pointing at
+// the managed script, and preserves other local keys.
+func TestSyncWorkspaceStatusLineWritesProjectLocal(t *testing.T) {
 	wsRoot := t.TempDir()
 	localPath := filepath.Join(wsRoot, ".claude", "settings.local.json")
 	mustMkdirAll(t, filepath.Join(wsRoot, ".claude"))
 	mustWriteFile(t, localPath, []byte(`{"permissions": {"allow": ["Bash"]}}`))
 
-	stubUserStatusLine(t, "") // no global status line
-	if err := SyncWorkspaceStatusLine(wsRoot); err != nil {
+	if err := SyncWorkspaceStatusLine(wsRoot, "/home/me/.medusa/statusline.sh"); err != nil {
 		t.Fatalf("SyncWorkspaceStatusLine: %v", err)
 	}
+
 	settings := mustUnmarshalSettings(t, mustReadFile(t, localPath))
-	if _, has := settings["statusLine"]; has {
-		t.Errorf("statusLine written despite no global source")
+	sl, ok := settings["statusLine"].(map[string]any)
+	if !ok {
+		t.Fatalf("statusLine not written: %v", settings["statusLine"])
+	}
+	if sl["command"] != "sh /home/me/.medusa/statusline.sh" {
+		t.Errorf("statusLine command = %v, want the managed script", sl["command"])
 	}
 	if _, has := settings["permissions"]; !has {
 		t.Errorf("existing permissions key was dropped")
+	}
+}
+
+// An empty script path (medusa home not resolved) is a no-op, never creating an
+// empty or broken statusLine.
+func TestSyncWorkspaceStatusLineSkipsWithoutScript(t *testing.T) {
+	wsRoot := t.TempDir()
+	if err := SyncWorkspaceStatusLine(wsRoot, ""); err != nil {
+		t.Fatalf("SyncWorkspaceStatusLine: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wsRoot, ".claude", "settings.local.json")); !os.IsNotExist(err) {
+		t.Errorf("settings.local.json created despite empty script path")
 	}
 }
 

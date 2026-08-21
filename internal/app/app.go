@@ -399,6 +399,7 @@ func New(version, commit, date string) (*App, error) {
 	// reason and with the same degradation: it records the medusa-mcp path and
 	// the socket path, both of which move between installs.
 	_ = config.WriteMCPConfig(cfg.Paths.MCPConfigPath, config.ResolveMCPBinary(), hooks.SocketPath(cfg.Paths.HooksDir))
+	_ = config.WriteStatusLineScript(cfg.Paths.StatusLineScript)
 	app.initHooksServer()
 
 	// Initialize focus state on all components (dashboard is the default focus)
