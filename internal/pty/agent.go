@@ -13,6 +13,7 @@ import (
 	"github.com/Skowt/medusa/internal/config"
 	"github.com/Skowt/medusa/internal/data"
 	"github.com/Skowt/medusa/internal/logging"
+	"github.com/Skowt/medusa/internal/process"
 	"github.com/Skowt/medusa/internal/shellutil"
 	"github.com/Skowt/medusa/internal/tmux"
 )
@@ -120,6 +121,10 @@ type AgentManager struct {
 	config *config.Config
 	mu     sync.Mutex
 	agents map[data.WorkspaceID][]*Agent
+	// ports is the shared allocator; when set, agents get WORKSPACE_PORT in
+	// their env so a session can point tools (e.g. a per-workspace test DB) at
+	// the same port the setup/run scripts use. Nil in hand-built managers.
+	ports *process.PortAllocator
 }
 
 // NewAgentManager creates a new agent manager
@@ -127,6 +132,27 @@ func NewAgentManager(cfg *config.Config) *AgentManager {
 	return &AgentManager{
 		config: cfg,
 		agents: make(map[data.WorkspaceID][]*Agent),
+	}
+}
+
+// SetPortAllocator wires the shared port allocator so launched agents receive
+// WORKSPACE_PORT. Pass the ScriptRunner's own allocator (Ports()); a separate
+// one would hand out ports that don't match the scripts'.
+func (m *AgentManager) SetPortAllocator(p *process.PortAllocator) {
+	m.ports = p
+}
+
+// workspacePortEnv returns the WORKSPACE_PORT / WORKSPACE_PORT_RANGE assignments
+// for ws, or nil when no allocator is wired. Kept separate so the launch env is
+// unit-testable without a tmux session.
+func workspacePortEnv(ports *process.PortAllocator, root string) []string {
+	if ports == nil || root == "" {
+		return nil
+	}
+	port, rangeEnd := ports.PortRange(root)
+	return []string{
+		fmt.Sprintf("WORKSPACE_PORT=%d", port),
+		fmt.Sprintf("WORKSPACE_PORT_RANGE=%d-%d", port, rangeEnd),
 	}
 }
 
@@ -154,6 +180,7 @@ func (m *AgentManager) CreateAgentWithTags(ws *data.Workspace, agentType AgentTy
 		"COLUMNS=", // Unset to force ioctl usage
 		"COLORTERM=truecolor",
 	}
+	env = append(env, workspacePortEnv(m.ports, ws.Root())...)
 
 	var profileDir string
 	if agentType == AgentClaude && ws.Profile != "" {

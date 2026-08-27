@@ -400,6 +400,9 @@ func New(version, commit, date string) (*App, error) {
 	// the socket path, both of which move between installs.
 	_ = config.WriteMCPConfig(cfg.Paths.MCPConfigPath, config.ResolveMCPBinary(), hooks.SocketPath(cfg.Paths.HooksDir))
 	_ = config.WriteStatusLineScript(cfg.Paths.StatusLineScript)
+	// Share the ScriptRunner's port allocator with the agent launcher so agents
+	// receive the same WORKSPACE_PORT the setup/run scripts use.
+	app.center.AgentManager().SetPortAllocator(scripts.Ports())
 	app.initHooksServer()
 
 	// Initialize focus state on all components (dashboard is the default focus)
