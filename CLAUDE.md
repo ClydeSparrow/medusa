@@ -317,6 +317,11 @@ raw creation path (macOS `/var` vs `/private/var`), so **both** sides go
 through `data.NormalizePath` before matching or the whole push path is a
 silent permanent no-op. Nested roots resolve to the longest match — the
 innermost workspace — and archived/orphaned workspaces match like any other.
+The candidate set is `AllRoots()` **plus `Root()`**: a multi-repo workspace runs
+the agent from the umbrella `Root()` that is the parent of every per-repo
+worktree, so matching only `AllRoots()` rejected the cwd every such session
+reports — post and delta injection silently failed for the whole multi-repo
+fleet until `Root()` was added.
 
 Agents write to the journal through the **medusa MCP server**
 (`cmd/medusa-mcp`), a stdio bridge exposing one tool, `post`, whose every call

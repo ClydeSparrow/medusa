@@ -126,7 +126,16 @@ func resolveJournalWorkspace(workspaces *data.WorkspaceStore, cwd string) *data.
 		if ws == nil {
 			continue
 		}
-		for _, root := range ws.AllRoots() {
+		// Root() must be in the candidate set, not just AllRoots(): a multi-repo
+		// workspace runs the agent (and its MCP bridge) from the umbrella dir that
+		// is the PARENT of every per-repo worktree, so matching only AllRoots()
+		// rejects the cwd every such session actually reports. Longest match still
+		// wins, so a cwd inside one repo resolves to that repo's workspace.
+		roots := ws.AllRoots()
+		if r := ws.Root(); r != "" {
+			roots = append(roots, r)
+		}
+		for _, root := range roots {
 			norm := data.NormalizePath(root)
 			if len(norm) <= len(best) || !pathWithin(norm, abs) {
 				continue
