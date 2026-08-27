@@ -39,6 +39,19 @@ func pullTestWS(name, group, root string) *data.Workspace {
 	}
 }
 
+// pullTestMultiRepoWS builds a multi-repo workspace whose per-repo worktrees sit
+// under parent/<repo>; Root() is the parent umbrella dir the session runs from.
+func pullTestMultiRepoWS(name, group, parent string, repos ...string) *data.Workspace {
+	ws := &data.Workspace{Name: name, Group: group, Created: time.Unix(1, 0)}
+	for _, r := range repos {
+		ws.Repos = append(ws.Repos, data.RepoRef{Name: r, Path: "/src/" + r})
+		ws.Worktrees = append(ws.Worktrees, data.WorktreeRef{
+			Root: filepath.Join(parent, r), Branch: "PE-1231-" + name, Base: "main",
+		})
+	}
+	return ws
+}
+
 // appendPullEntry adds one entry with an explicit timestamp.
 func appendPullEntry(t *testing.T, store *journal.Store, group string, ts time.Time, text string) {
 	t.Helper()
@@ -177,6 +190,29 @@ func TestJournalPullerResolvesSymlinkedCwd(t *testing.T) {
 
 	if !strings.Contains(got, "workspace alpha created") {
 		t.Errorf("context = %q, want the group resolved through the symlink", got)
+	}
+}
+
+// A multi-repo session runs from the umbrella Root() (the parent of every
+// per-repo worktree), so the puller must resolve that cwd — matching only the
+// per-repo AllRoots() rejected every multi-repo workspace, breaking post and
+// delta injection for the whole fleet.
+func TestJournalPullerResolvesMultiRepoRoot(t *testing.T) {
+	parent := "/wt/PE-1231"
+	ws := pullTestMultiRepoWS("alpha", "ship", parent, "offer", "cargo-quote", "protos")
+	workspaces, entries, cursors := newPullTestStores(t, ws)
+	appendPullEntry(t, entries, "ship", time.Now(), "workspace alpha created")
+
+	puller := newJournalPuller(workspaces, entries, cursors)
+	// cwd is the umbrella dir, above every per-repo worktree.
+	got := puller(hooks.JournalPullRequest{SessionID: "s", Cwd: parent, Mode: hooks.JournalModeDelta})
+	if !strings.Contains(got, "workspace alpha created") {
+		t.Errorf("umbrella cwd did not resolve: %q", got)
+	}
+	// A cwd inside one repo still resolves (longest match) to the same group.
+	got = puller(hooks.JournalPullRequest{SessionID: "s2", Cwd: filepath.Join(parent, "offer", "sub"), Mode: hooks.JournalModeDelta})
+	if !strings.Contains(got, "workspace alpha created") {
+		t.Errorf("per-repo cwd did not resolve: %q", got)
 	}
 }
 
