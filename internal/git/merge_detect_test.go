@@ -3,6 +3,7 @@ package git
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -208,8 +209,9 @@ func TestDetectMerged_GlabWithoutMergedMRWithholdsTheVerdict(t *testing.T) {
 	}
 }
 
-// A failing glab must not veto the heuristic.
-func TestDetectMerged_GlabFailureKeepsTheHeuristic(t *testing.T) {
+// An installed glab that fails must not produce a merged verdict from the
+// heuristic alone; the next poll retries.
+func TestDetectMerged_GlabFailureWithholdsTheVerdict(t *testing.T) {
 	skipIfNoGit(t)
 	stubGlab(t, "", errors.New("401 unauthorized"))
 	repo := deletedUpstreamRepo(t)
@@ -218,8 +220,51 @@ func TestDetectMerged_GlabFailureKeepsTheHeuristic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DetectMerged: %v", err)
 	}
+	if check.Merged {
+		t.Fatalf("glab failure reported as merged: %q", check.Reason)
+	}
+	if !strings.Contains(check.Reason, "glab") || !strings.Contains(check.Reason, "failed") {
+		t.Fatalf("reason %q does not say the glab check failed", check.Reason)
+	}
+}
+
+// Without glab installed the heuristic stands.
+func TestDetectMerged_MissingGlabKeepsTheHeuristic(t *testing.T) {
+	skipIfNoGit(t)
+	stubGlabMissing(t)
+	repo := deletedUpstreamRepo(t)
+
+	check, err := DetectMerged(repo, "feature", "main")
+	if err != nil {
+		t.Fatalf("DetectMerged: %v", err)
+	}
 	if !check.Merged {
-		t.Fatalf("heuristic dropped when glab failed (reason %q)", check.Reason)
+		t.Fatalf("heuristic dropped without glab (reason %q)", check.Reason)
+	}
+}
+
+// Every stubbed glab test passes whatever flags we send, which is how
+// `--state=merged` (not a glab flag) shipped. Check the real command line
+// against the installed glab's own help.
+func TestGlabMRListArgs_AreKnownToGlab(t *testing.T) {
+	bin, err := exec.LookPath("glab")
+	if err != nil {
+		t.Skip("glab not installed")
+	}
+	out, err := exec.Command(bin, "mr", "list", "--help").CombinedOutput()
+	if err != nil {
+		t.Fatalf("glab mr list --help: %v\n%s", err, out)
+	}
+	help := string(out)
+
+	for _, arg := range glabMRListArgs("feature") {
+		if !strings.HasPrefix(arg, "--") {
+			continue
+		}
+		flag, _, _ := strings.Cut(arg, "=")
+		if !strings.Contains(help, flag) {
+			t.Errorf("glab mr list --help does not mention %s", flag)
+		}
 	}
 }
 
