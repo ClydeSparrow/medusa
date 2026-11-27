@@ -26,6 +26,7 @@ func (a *App) handleShowSettingsDialog() {
 		a.config.UI.NotificationSound,
 		a.config.UI.TmuxPersistence,
 	)
+	a.settingsDialog.SetGroupRetro(a.config.UI.GroupRetro)
 	a.settingsDialog.SetSize(a.width, a.height)
 	a.settingsDialog.SetShowKeymapHints(a.config.UI.ShowKeymapHints)
 
@@ -152,6 +153,7 @@ func (a *App) handleSettingsResult(msg common.SettingsResult) tea.Cmd {
 		}
 
 		a.setKeymapHintsEnabled(msg.ShowKeymapHints)
+		a.setGroupRetroEnabled(msg.GroupRetro)
 		a.config.UI.AutoStartAgent = msg.AutoStartAgent
 
 		oldSync := a.config.UI.SyncProfilePlugins

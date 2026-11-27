@@ -63,6 +63,25 @@ func (h *HelpOverlay) SetStyles(styles Styles) {
 	h.styles = styles
 }
 
+const helpSectionDashboard = "Dashboard"
+
+// groupRetroBinding is listed in the Dashboard section only while the opt-in
+// group retro setting is on.
+var groupRetroBinding = HelpBinding{"T", "Group retro bundle (on a group header)"}
+
+// SetGroupRetroEnabled shows or hides the group retro key.
+func (h *HelpOverlay) SetGroupRetroEnabled(enabled bool) {
+	h.sections = defaultHelpSections()
+	if !enabled {
+		return
+	}
+	for i := range h.sections {
+		if h.sections[i].Title == helpSectionDashboard {
+			h.sections[i].Bindings = append(h.sections[i].Bindings, groupRetroBinding)
+		}
+	}
+}
+
 // defaultHelpSections returns the default help sections
 func defaultHelpSections() []HelpSection {
 	return []HelpSection{
@@ -94,7 +113,7 @@ func defaultHelpSections() []HelpSection {
 			},
 		},
 		{
-			Title: "Dashboard",
+			Title: helpSectionDashboard,
 			Bindings: []HelpBinding{
 				{"q", "Quit"},
 				{"j/k", "Navigate up/down"},

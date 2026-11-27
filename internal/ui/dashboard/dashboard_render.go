@@ -269,6 +269,9 @@ func (m *Model) helpLines(contentWidth int) []string {
 			)
 			if m.rows[m.cursor].Label != ungroupedLabel {
 				items = append(items, m.helpItem("N", "journal"))
+				if m.groupRetroEnabled {
+					items = append(items, m.helpItem("T", "retro"))
+				}
 			}
 		}
 	}

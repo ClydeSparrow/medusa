@@ -18,6 +18,7 @@ type Paths struct {
 	GlobalPermissionsPath string // ~/.medusa/global_permissions.json
 	HooksDir              string // ~/.medusa/hooks
 	JournalRoot           string // ~/.medusa/journal
+	RetrosRoot            string // ~/.medusa/retros
 	MCPConfigPath         string // ~/.medusa/mcp/medusa.json
 	StatusLineScript      string // ~/.medusa/statusline.sh
 }
@@ -56,6 +57,7 @@ func DefaultPaths() (*Paths, error) {
 		GlobalPermissionsPath: filepath.Join(medusaHome, "global_permissions.json"),
 		HooksDir:              filepath.Join(medusaHome, "hooks"),
 		JournalRoot:           filepath.Join(medusaHome, "journal"),
+		RetrosRoot:            filepath.Join(medusaHome, "retros"),
 		MCPConfigPath:         filepath.Join(medusaHome, "mcp", "medusa.json"),
 		StatusLineScript:      filepath.Join(medusaHome, "statusline.sh"),
 	}, nil

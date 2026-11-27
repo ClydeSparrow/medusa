@@ -19,6 +19,7 @@ type SettingsResult struct {
 	CompoundApprove    bool
 	NotificationSound  string
 	TmuxPersistence    bool
+	GroupRetro         bool
 }
 
 // ShowPermissionsEditor is sent when the user clicks "Edit Global Allow/Deny List".
@@ -39,6 +40,7 @@ const (
 	settingsItemKeymap settingsItem = iota
 	settingsItemHideSidebar
 	settingsItemHideTerminal
+	settingsItemGroupRetro
 	settingsItemSyncPlugins // Shared Config section
 	settingsItemGlobalPerms
 	settingsItemEditPermissions
@@ -75,6 +77,7 @@ type SettingsDialog struct {
 	compoundApprove    bool
 	notificationSound  string
 	tmuxPersistence    bool
+	groupRetro         bool
 
 	// UI state
 	focusedItem settingsItem
@@ -125,6 +128,10 @@ func (s *SettingsDialog) SetShowKeymapHints(show bool)      { s.showKeymapHintsU
 func (s *SettingsDialog) Cursor() *tea.Cursor               { return nil }
 func (s *SettingsDialog) SetTheme(theme ThemeID)            { s.theme = theme }
 func (s *SettingsDialog) SetNotificationSound(sound string) { s.notificationSound = sound }
+
+// SetGroupRetro sets the opt-in group retro checkbox. It is a setter rather
+// than a constructor argument so existing callers keep their signature.
+func (s *SettingsDialog) SetGroupRetro(enabled bool) { s.groupRetro = enabled }
 
 // SetUpdateInfo sets version information for the updates section.
 func (s *SettingsDialog) SetUpdateInfo(current, latest string, available bool) {
@@ -201,6 +208,10 @@ func (s *SettingsDialog) handleSelect() (*SettingsDialog, tea.Cmd) {
 		s.hideTerminal = !s.hideTerminal
 		return s, nil
 
+	case settingsItemGroupRetro:
+		s.groupRetro = !s.groupRetro
+		return s, nil
+
 	case settingsItemNotificationSound:
 		s.visible = false
 		return s, func() tea.Msg { return ShowSoundPicker{} }
@@ -264,6 +275,7 @@ func (s *SettingsDialog) handleSelect() (*SettingsDialog, tea.Cmd) {
 				CompoundApprove:    s.compoundApprove,
 				NotificationSound:  s.notificationSound,
 				TmuxPersistence:    s.tmuxPersistence,
+				GroupRetro:         s.groupRetro,
 			}
 		}
 

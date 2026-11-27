@@ -143,6 +143,8 @@ func (m *Model) Update(msg tea.Msg) (*Model, tea.Cmd) {
 			return m, m.handleSetGroup()
 		case key.Matches(msg, key.NewBinding(key.WithKeys("N"))):
 			return m, m.handleShowJournal()
+		case key.Matches(msg, key.NewBinding(key.WithKeys("T"))):
+			return m, m.handleBuildRetro()
 		case key.Matches(msg, key.NewBinding(key.WithKeys("+"))):
 			return m, m.handleDuplicate()
 		case key.Matches(msg, key.NewBinding(key.WithKeys("space", "l", "h"))):

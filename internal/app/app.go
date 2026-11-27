@@ -377,6 +377,7 @@ func New(version, commit, date string) (*App, error) {
 	app.layout.SetSidebarHidden(cfg.UI.HideSidebar)
 	app.layout.SetTerminalHidden(cfg.UI.HideTerminal)
 	app.setKeymapHintsEnabled(cfg.UI.ShowKeymapHints)
+	app.setGroupRetroEnabled(cfg.UI.GroupRetro)
 	// Propagate tmux config to components
 	app.center.SetTmuxConfig(tmuxOpts.ServerName, tmuxOpts.ConfigPath)
 	app.supervisor.Start("center.tab_actor", app.center.RunTabActor, supervisor.WithRestartPolicy(supervisor.RestartAlways))

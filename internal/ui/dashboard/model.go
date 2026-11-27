@@ -81,20 +81,21 @@ type Model struct {
 	statusCache map[string]*git.StatusResult
 
 	// UI state
-	cursor          int
-	focused         bool
-	width           int
-	height          int
-	scrollOffset    int
-	canFocusRight   bool
-	showKeymapHints bool
-	toolbarHits     []toolbarButton // Clickable toolbar buttons
-	toolbarY        int             // Y position of toolbar in content coordinates
-	toolbarFocused  bool            // Whether toolbar actions are focused
-	toolbarIndex    int             // Focused toolbar action index
-	wsButtonHits    []wsButtonHit   // clickable action buttons of the currently selected workspace row
-	collapsedGroups map[string]bool // Group label ("" = Ungrouped) → collapsed
-	groupOrder      []string        // Manually ordered group labels ("" = Ungrouped); others follow alphabetically
+	cursor            int
+	focused           bool
+	width             int
+	height            int
+	scrollOffset      int
+	canFocusRight     bool
+	showKeymapHints   bool
+	groupRetroEnabled bool
+	toolbarHits       []toolbarButton // Clickable toolbar buttons
+	toolbarY          int             // Y position of toolbar in content coordinates
+	toolbarFocused    bool            // Whether toolbar actions are focused
+	toolbarIndex      int             // Focused toolbar action index
+	wsButtonHits      []wsButtonHit   // clickable action buttons of the currently selected workspace row
+	collapsedGroups   map[string]bool // Group label ("" = Ungrouped) → collapsed
+	groupOrder        []string        // Manually ordered group labels ("" = Ungrouped); others follow alphabetically
 
 	// Loading state
 	creatingWorkspaces map[string]*data.Workspace // Workspaces currently being created

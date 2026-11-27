@@ -31,6 +31,7 @@ type UISettings struct {
 	CompoundApprove              bool            // Auto-approve compound Bash commands via hook
 	CollapsedGroups              map[string]bool // Dashboard group collapse state, keyed by group label ("" = Ungrouped)
 	GroupOrder                   []string        // Manual sidebar group order ("" = Ungrouped); labels absent from it stay alphabetical, after these
+	GroupRetro                   bool            // Opt-in: a key on a group header writes a retro bundle (default off)
 }
 
 func defaultUISettings() UISettings {
@@ -88,6 +89,7 @@ func loadUISettings(path string) UISettings {
 			CompoundApprove              *bool           `json:"compound_approve"`
 			CollapsedGroups              map[string]bool `json:"collapsed_groups"`
 			GroupOrder                   []string        `json:"group_order"`
+			GroupRetro                   *bool           `json:"group_retro"`
 		} `json:"ui"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -165,6 +167,9 @@ func loadUISettings(path string) UISettings {
 	if raw.UI.GroupOrder != nil {
 		settings.GroupOrder = raw.UI.GroupOrder
 	}
+	if raw.UI.GroupRetro != nil {
+		settings.GroupRetro = *raw.UI.GroupRetro
+	}
 	return settings
 }
 
@@ -207,6 +212,7 @@ func saveUISettings(path string, settings UISettings) error {
 	ui["compound_approve"] = settings.CompoundApprove
 	ui["collapsed_groups"] = settings.CollapsedGroups
 	ui["group_order"] = settings.GroupOrder
+	ui["group_retro"] = settings.GroupRetro
 	payload["ui"] = ui
 
 	data, err := json.MarshalIndent(payload, "", "  ")
