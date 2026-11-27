@@ -352,8 +352,9 @@ reports — post and delta injection silently failed for the whole multi-repo
 fleet until `Root()` was added.
 
 Agents write to the journal through the **medusa MCP server**
-(`cmd/medusa-mcp`), a stdio bridge exposing one tool, `post`, whose every call
-becomes one `journal_post` request on the same hooks socket. Claude Code spawns
+(`cmd/medusa-mcp`), a stdio bridge exposing two tools, `post` and `search`
+(below). Every `post` call becomes one `journal_post` request on the same hooks
+socket. Claude Code spawns
 it per session in the project directory, and **that cwd is the identity**:
 workspace, group and ticket are all derived server-side
 (`app_journal_post.go`), never taken from the call — an agent that could name a
@@ -366,19 +367,48 @@ whole group. Launch wiring: `config.WriteMCPConfig` regenerates
 paths move between installs; a missing `medusa-mcp` writes nothing) and
 `buildAgentCommand` appends `--mcp-config` when that file exists.
 **`--strict-mcp-config` is deliberately absent** — `--mcp-config` is additive,
-so the user's own MCP servers survive.
+so the user's own MCP servers survive. The `initialize` reply also carries
+`serverInstructions`, a three-sentence note on when to use `post` and `search`:
+Claude Code places server instructions in every session's system prompt,
+whereas tool descriptions are often deferred until the agent loads the tool, and
+the start digest that hints at both is empty in groups with no posts.
 
 The bridge also exposes **`search`**, a read-only `journal_search` request on
 the same socket (`app_journal_search.go`), because the push only carries recent
 entries and agents had taken to grepping the journal files. The group comes from
 cwd through the same `resolveJournalWorkspace` as `post`, so a session searches
 **its own group only**. Keywords are case-insensitive and ANDed over text,
-ticket and workspace name; `kind` accepts every kind, **including system** (the
-push hides lifecycle entries, search does not); `since` takes a date or RFC3339;
-`limit` is 10 by default, 30 at most. The whole reply is capped at
-`maxSearchReplyBytes` (8 KiB), since the entry limit alone does not bound bytes,
-and a search with no query, kind or since is refused rather than dumping the
-journal. It moves no cursor and spends no rate budget.
+ticket, workspace name and the entry's files; `kind` accepts every kind,
+**including system** (the push hides lifecycle entries, search does not);
+`since` takes a date or RFC3339; `limit` is 10 by default, 30 at most, and a
+larger one is reported as capped in the reply header. Result lines are the
+push's `formatJournalEntry` line led by the workspace name (`formatSearchEntry`),
+since a match may rest on that name alone; the push's own lines are unchanged.
+The whole reply is capped at `maxSearchReplyBytes` (8 KiB), since the entry
+limit alone does not bound bytes, and a search with no query, kind or since is
+refused rather than dumping the journal. It moves no cursor and spends no rate
+budget.
+
+**Group retro** (opt-in: `config.UI.GroupRetro` / `group_retro`, default off,
+checkbox in Settings). `T` on a named group header writes
+`~/.medusa/retros/<hex(label)>-<YYYYMMDD-HHMMSS>/` for an agent to summarise;
+Medusa calls no model. The bundle holds `journal.md` (the full journal, oldest
+first), `workspaces.md` (every registry workspace in the group, archived
+included, plus names known only from the journal), `sessions/<ws>/<id>.md` (one
+digest per Claude session) and `RETRO_PROMPT.md` / `README.md` (instructions,
+counts, coverage window). With the setting off the key sends nothing and appears
+in no hint or help line (`dashboard_retro.go`,
+`HelpOverlay.SetGroupRetroEnabled`). The UI thread snapshots values
+(`retro.Workspace`), so no workspace pointer reaches the command. Sessions are
+found by transcript **cwd**, not `TabInfo` session ids, because archived
+workspaces lose their metadata; both sides go through `data.NormalizePath` and a
+match must cover a whole path component, so `PE-1` never claims `PE-12`.
+Subagent transcripts are skipped. A digest keeps user prompts and assistant text
+only — no tool calls or results, meta turns, command wrappers or task
+notifications — capped at `digestByteLimit` (64 KiB) with a note naming the full
+transcript. Transcripts come from `skillstats.DiscoverTranscripts`, so Claude
+Code's 30-day cleanup bounds them; the prompt names the earliest session found
+and the span only the journal covers.
 
 Journal text is a **trusted input channel**: it lands verbatim in every
 session's context, so whoever can write an entry can steer those agents. That
