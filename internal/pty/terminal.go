@@ -104,13 +104,11 @@ func (t *Terminal) SendInterrupt() error {
 
 // SendString sends a string to the terminal
 func (t *Terminal) SendString(s string) error {
-	n, err := t.Write([]byte(s))
-	if err != nil {
+	if _, err := t.Write([]byte(s)); err != nil {
 		logging.Error("SendString failed: %v", err)
-	} else {
-		logging.Debug("SendString wrote %d bytes: %q", n, s)
+		return err
 	}
-	return err
+	return nil
 }
 
 // Close closes the terminal

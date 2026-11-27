@@ -150,6 +150,7 @@ func (m *Model) GetTabsInfo() ([]data.TabInfo, int) {
 		allowUnsandboxed := tab.AllowUnsandboxedCommands
 		permMode := tab.PermissionMode
 		fullscreen := tab.Fullscreen
+		chrome := tab.Chrome
 		scriptFullCmd := tab.ScriptFullCmd
 		tab.mu.Unlock()
 		status := "stopped"
@@ -168,6 +169,7 @@ func (m *Model) GetTabsInfo() ([]data.TabInfo, int) {
 			AllowUnsandboxedCommands: allowUnsandboxed,
 			PermissionMode:           permMode,
 			Fullscreen:               fullscreen,
+			Chrome:                   chrome,
 			ScriptFullCmd:            scriptFullCmd,
 		})
 	}
@@ -194,6 +196,7 @@ func (m *Model) GetTabsInfoForWorkspace(wsID string) ([]data.TabInfo, int) {
 		allowUnsandboxed := tab.AllowUnsandboxedCommands
 		permMode := tab.PermissionMode
 		fullscreen := tab.Fullscreen
+		chrome := tab.Chrome
 		scriptFullCmd := tab.ScriptFullCmd
 		tab.mu.Unlock()
 		status := "stopped"
@@ -212,6 +215,7 @@ func (m *Model) GetTabsInfoForWorkspace(wsID string) ([]data.TabInfo, int) {
 			AllowUnsandboxedCommands: allowUnsandboxed,
 			PermissionMode:           permMode,
 			Fullscreen:               fullscreen,
+			Chrome:                   chrome,
 			ScriptFullCmd:            scriptFullCmd,
 		})
 	}

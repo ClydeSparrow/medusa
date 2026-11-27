@@ -182,6 +182,7 @@ func (a *App) handleWorkspaceActivated(msg messages.WorkspaceActivated) []tea.Cm
 			allowUnsandboxed := a.config.UI.LastAllowUnsandboxedCommands
 			permMode := defaultPermissionMode(a.config.UI.LastPermissionMode)
 			fullscreen := a.config.UI.LastFullscreen
+			chrome := a.config.UI.LastChrome
 			cmds = append(cmds, func() tea.Msg {
 				return messages.LaunchAgent{
 					Assistant:                "claude",
@@ -190,6 +191,7 @@ func (a *App) handleWorkspaceActivated(msg messages.WorkspaceActivated) []tea.Cm
 					AllowUnsandboxedCommands: allowUnsandboxed,
 					PermissionMode:           permMode,
 					Fullscreen:               fullscreen,
+					Chrome:                   chrome,
 				}
 			})
 		}

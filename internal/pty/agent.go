@@ -29,6 +29,9 @@ type AgentOptions struct {
 	// CLAUDE_CODE_NO_FLICKER (1 on, 0 off) and marks the tmux session
 	// accordingly. It is always passed explicitly: see buildAgentCommand.
 	Fullscreen bool
+	// Chrome enables Claude in Chrome via --chrome, and --no-chrome when false.
+	// Like Fullscreen it is always passed explicitly: see chromeFlag.
+	Chrome bool
 }
 
 // buildAgentCommand assembles the env-prefixed shell command for an agent.
@@ -60,6 +63,9 @@ func buildAgentCommand(agentType AgentType, command, sessionName, profileDir, mc
 			cmd += " --mcp-config " + shellutil.Quote(mcpConfig)
 		}
 	}
+	if agentType == AgentClaude {
+		cmd += chromeFlag(opts.Chrome)
+	}
 	if opts.Isolated && agentType == AgentClaude {
 		cmd += " --settings " + shellutil.Quote(config.ClaudeSandboxSettingsJSON(opts.AllowUnsandboxedCommands))
 	}
@@ -72,6 +78,17 @@ func buildAgentCommand(agentType AgentType, command, sessionName, profileDir, mc
 		cmd = "CLAUDE_CODE_NO_FLICKER=" + noFlickerValue(opts.Fullscreen) + " " + cmd
 	}
 	return cmd
+}
+
+// chromeFlag states the Chrome integration in both directions. The profile's
+// .claude.json carries claudeInChromeDefaultEnabled, which Claude uses when
+// neither flag is given, so omitting the flag for an unchecked tab could not
+// turn Chrome off.
+func chromeFlag(enabled bool) string {
+	if enabled {
+		return " --chrome"
+	}
+	return " --no-chrome"
 }
 
 func noFlickerValue(fullscreen bool) string {
@@ -172,15 +189,7 @@ func (m *AgentManager) CreateAgentWithTags(ws *data.Workspace, agentType AgentTy
 		return nil, err
 	}
 
-	// Build environment
-	env := []string{
-		fmt.Sprintf("WORKSPACE_ROOT=%s", ws.Root()),
-		fmt.Sprintf("WORKSPACE_NAME=%s", ws.Name),
-		"LINES=",   // Unset to force ioctl usage
-		"COLUMNS=", // Unset to force ioctl usage
-		"COLORTERM=truecolor",
-	}
-	env = append(env, workspacePortEnv(m.ports, ws.Root())...)
+	sessionEnv := agentSessionEnv(m.ports, m.config.Paths.ProfilesRoot, ws)
 
 	var profileDir string
 	if agentType == AgentClaude && ws.Profile != "" {
@@ -235,7 +244,7 @@ func (m *AgentManager) CreateAgentWithTags(ws *data.Workspace, agentType AgentTy
 		_ = config.InjectSkipPermissionPrompt(profileDir)
 	}
 
-	agentCommand := buildAgentCommand(agentType, assistantCfg.Command, sessionName, profileDir, m.config.Paths.MCPConfigPath, opts)
+	agentCommand := envAssignments(sessionEnv) + buildAgentCommand(agentType, assistantCfg.Command, sessionName, profileDir, m.config.Paths.MCPConfigPath, opts)
 
 	// Create terminal with agent command, falling back to shell on exit
 	shell := os.Getenv("SHELL")
@@ -251,8 +260,8 @@ func (m *AgentManager) CreateAgentWithTags(ws *data.Workspace, agentType AgentTy
 	// Fullscreen mark and the CLAUDE_CODE_NO_FLICKER env var must agree: both
 	// are gated on agentType == AgentClaude, matching buildAgentCommand's gate.
 	tags.Fullscreen = agentType == AgentClaude && opts.Fullscreen
-	termCommand := tmux.ClientCommandWithTags(sessionName, ws.Root(), fullCommand, tmux.DefaultOptions(), tags)
-	term, err := NewWithSize(termCommand, ws.Root(), env, rows, cols)
+	termCommand, clientEnv := agentTerminalLaunch(sessionName, ws, fullCommand, tags, sessionEnv)
+	term, err := NewWithSize(termCommand, ws.Root(), clientEnv, rows, cols)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create terminal: %w", err)
 	}
@@ -283,15 +292,12 @@ func (m *AgentManager) CreateViewerWithTags(ws *data.Workspace, command string, 
 	if err := tmux.EnsureAvailable(); err != nil {
 		return nil, err
 	}
-	// Build environment
 	env := []string{
-		fmt.Sprintf("WORKSPACE_ROOT=%s", ws.Root()),
-		fmt.Sprintf("WORKSPACE_NAME=%s", ws.Name),
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
 	}
 
-	termCommand := tmux.ClientCommandWithTags(sessionName, ws.Root(), command, tmux.DefaultOptions(), tags)
+	termCommand := tmux.ClientCommandWithEnv(sessionName, ws.Root(), command, tmux.DefaultOptions(), tags, workspaceIdentityEnv(ws))
 	logging.Info("CreateViewerWithTags: termCommand=%s", termCommand)
 	term, err := NewWithSize(termCommand, ws.Root(), env, rows, cols)
 	if err != nil {

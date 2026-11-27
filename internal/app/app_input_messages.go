@@ -154,6 +154,7 @@ func (a *App) handleSetWorkspaceProfile(msg messages.SetWorkspaceProfile) tea.Cm
 		allowUnsandboxed := a.config.UI.LastAllowUnsandboxedCommands
 		permMode := defaultPermissionMode(a.config.UI.LastPermissionMode)
 		fullscreen := a.config.UI.LastFullscreen
+		chrome := a.config.UI.LastChrome
 		for _, ws := range a.allWorkspaces {
 			if ws.Root() == root {
 				w := ws
@@ -165,6 +166,7 @@ func (a *App) handleSetWorkspaceProfile(msg messages.SetWorkspaceProfile) tea.Cm
 						AllowUnsandboxedCommands: allowUnsandboxed,
 						PermissionMode:           permMode,
 						Fullscreen:               fullscreen,
+						Chrome:                   chrome,
 					}
 				})
 				break

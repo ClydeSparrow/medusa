@@ -90,3 +90,26 @@ func TestLevelFiltering(t *testing.T) {
 		t.Fatalf("expected warn log, got: %q", content)
 	}
 }
+
+func TestParseLevel(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected Level
+	}{
+		{"debug", "debug", LevelDebug},
+		{"mixed case", "DeBuG", LevelDebug},
+		{"info", "info", LevelInfo},
+		{"warn", "warn", LevelWarn},
+		{"error", "ERROR", LevelError},
+		{"empty defaults to info", "", LevelInfo},
+		{"unknown defaults to info", "verbose", LevelInfo},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ParseLevel(tt.input); got != tt.expected {
+				t.Errorf("ParseLevel(%q) = %v, want %v", tt.input, got, tt.expected)
+			}
+		})
+	}
+}

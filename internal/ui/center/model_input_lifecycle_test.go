@@ -63,3 +63,55 @@ func TestUpdatePtyTabReattachResultSetsFullscreen(t *testing.T) {
 		}
 	}
 }
+
+// TestUpdatePtyTabReattachResultSetsChrome mirrors the Fullscreen case: a
+// restart or reattach must refresh tab.Chrome from the message.
+func TestUpdatePtyTabReattachResultSetsChrome(t *testing.T) {
+	cfg, err := config.DefaultConfig()
+	if err != nil {
+		t.Fatalf("default config: %v", err)
+	}
+
+	for _, want := range []bool{true, false} {
+		m := New(cfg)
+		ws := data.NewWorkspace("wt", "", "", "/tmp/repo", "/tmp/repo")
+		m.SetWorkspace(ws)
+		wsID := string(ws.ID())
+		tab := &Tab{ID: TabID("tab-1"), Workspace: ws, Terminal: vterm.New(80, 24), Chrome: !want}
+		m.tabsByWorkspace[wsID] = []*Tab{tab}
+		m.activeTabByWorkspace[wsID] = 0
+
+		msg := ptyTabReattachResult{WorkspaceID: wsID, TabID: tab.ID, Agent: &appPty.Agent{Session: "sess-1"}, Rows: 24, Cols: 80, Chrome: want}
+		_, _ = m.updatePtyTabReattachResult(msg)
+
+		tab.mu.Lock()
+		got := tab.Chrome
+		tab.mu.Unlock()
+		if got != want {
+			t.Fatalf("expected tab.Chrome=%v after reattach result, got %v", want, got)
+		}
+	}
+}
+
+// TestRestoredTabKeepsChrome verifies the restore path: a persisted TabInfo
+// becomes a placeholder tab carrying Chrome, and saving the tabs again writes
+// it back, so a restart relaunches with the same flag.
+func TestRestoredTabKeepsChrome(t *testing.T) {
+	cfg, err := config.DefaultConfig()
+	if err != nil {
+		t.Fatalf("default config: %v", err)
+	}
+	m := New(cfg)
+	ws := data.NewWorkspace("wt", "", "", "/tmp/repo", "/tmp/repo")
+	m.SetWorkspace(ws)
+
+	tab := m.addPlaceholderTab(ws, data.TabInfo{Assistant: "claude", Name: "claude", Chrome: true}, false)
+	if !tab.Chrome {
+		t.Fatal("placeholder tab must take Chrome from the persisted TabInfo")
+	}
+
+	infos, _ := m.GetTabsInfoForWorkspace(string(ws.ID()))
+	if len(infos) != 1 || !infos[0].Chrome {
+		t.Fatalf("persisted tab info must keep Chrome: %+v", infos)
+	}
+}

@@ -294,8 +294,8 @@ func (a *App) handleShowDeleteWorkspaceDialog(msg messages.ShowDeleteWorkspaceDi
 }
 
 // handleShowCustomizeTabDialog shows the customize tab dialog: a Sandbox
-// checkbox with an "Allow unsandboxed commands" sub-checkbox, a "Fullscreen
-// TUI" checkbox, plus a "Starting Mode" select that wires through to
+// checkbox with an "Allow unsandboxed commands" sub-checkbox, "Fullscreen TUI"
+// and "Chrome" checkboxes, plus a "Starting Mode" select that wires through to
 // claude --permission-mode.
 func (a *App) handleShowCustomizeTabDialog() {
 	if a.activeWorkspace == nil {
@@ -312,6 +312,8 @@ func (a *App) handleShowCustomizeTabDialog() {
 	a.dialog.SetCheckbox2RequiresFirst(true)
 	a.dialog.SetCheckbox3("Fullscreen TUI", a.config.UI.LastFullscreen)
 	a.dialog.SetCheckboxDescription(3, "Runs Claude in its fullscreen renderer and forwards the mouse to Claude. Requires Claude Code v2.1.89+.")
+	a.dialog.SetCheckbox4("Chrome", a.config.UI.LastChrome)
+	a.dialog.SetCheckboxDescription(4, "Launches Claude with Claude in Chrome (--chrome) so it can drive your browser. Off passes --no-chrome. Adds tools to every session's context.")
 	a.dialog.SetSize(a.width, a.height)
 	a.dialog.SetShowKeymapHints(a.config.UI.ShowKeymapHints)
 	a.dialog.Show()

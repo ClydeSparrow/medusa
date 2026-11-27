@@ -131,3 +131,29 @@ func TestUISettingsIDERoundTrip(t *testing.T) {
 		t.Errorf("IDE = %q, want %q", got.IDE, "/Applications/Cursor.app")
 	}
 }
+
+// Chrome integration is opt-in: it costs context in every session, so an
+// absent last_chrome must read as off, unlike Fullscreen.
+func TestUISettingsChromeDefaultsOff(t *testing.T) {
+	if defaultUISettings().LastChrome {
+		t.Error("LastChrome should default to off")
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	if loadUISettings(path).LastChrome {
+		t.Error("LastChrome should default to off when missing from config")
+	}
+}
+
+func TestUISettingsChromeIsSticky(t *testing.T) {
+	for _, stored := range []bool{true, false} {
+		path := filepath.Join(t.TempDir(), "config.json")
+		in := defaultUISettings()
+		in.LastChrome = stored
+		if err := saveUISettings(path, in); err != nil {
+			t.Fatalf("save: %v", err)
+		}
+		if got := loadUISettings(path).LastChrome; got != stored {
+			t.Errorf("LastChrome after reload = %v, want stored %v", got, stored)
+		}
+	}
+}

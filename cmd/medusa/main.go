@@ -77,7 +77,7 @@ func main() {
 	// Initialize logging
 	medusaHome, _ := config.MedusaHome()
 	logDir := filepath.Join(medusaHome, "logs")
-	if err := logging.Initialize(logDir, logging.LevelDebug); err != nil {
+	if err := logging.Initialize(logDir, logging.LevelFromEnv()); err != nil {
 		// Logging is optional, continue without it
 		fmt.Fprintf(os.Stderr, "Warning: could not initialize logging: %v\n", err)
 	}

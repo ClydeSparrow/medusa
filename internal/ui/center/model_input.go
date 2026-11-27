@@ -90,8 +90,6 @@ func (m *Model) Update(msg tea.Msg) (*Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		tabs := m.getTabs()
 		activeIdx := m.getActiveTabIdx()
-		logging.Debug("Center received key: %s, focused=%v, hasTabs=%v, numTabs=%d",
-			msg.String(), m.focused, m.hasActiveAgent(), len(tabs))
 
 		// Check if this is Cmd+C (copy command)
 		k := msg.Key()
@@ -193,7 +191,6 @@ func (m *Model) Update(msg tea.Msg) (*Model, tea.Cmd) {
 		// When we have an active agent, handle keys
 		if m.hasActiveAgent() {
 			tab := tabs[activeIdx]
-			logging.Debug("Has active agent, Agent=%v, Terminal=%v", tab.Agent != nil, tab.Agent != nil && tab.Agent.Terminal != nil)
 
 			// DiffViewer tabs: forward keys to diff viewer
 			tab.mu.Lock()
@@ -322,7 +319,6 @@ func (m *Model) Update(msg tea.Msg) (*Model, tea.Cmd) {
 				// Forward ALL keys to terminal (no Ctrl interceptions)
 				input := common.KeyToBytes(msg)
 				if len(input) > 0 {
-					logging.Debug("Sending to terminal: %q (len=%d)", input, len(input))
 					if m.isTabActorReady() {
 						if !m.sendTabEvent(tabEvent{
 							tab:         tab,

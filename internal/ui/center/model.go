@@ -90,6 +90,7 @@ type Tab struct {
 	AllowUnsandboxedCommands bool
 	PermissionMode           string
 	Fullscreen               bool // Claude fullscreen TUI mode: mouse is forwarded to Claude.
+	Chrome                   bool // Claude in Chrome integration (--chrome / --no-chrome).
 
 	// Script tabs retain the full shell command (env-prefixed) so Restart
 	// can relaunch the same process in a fresh tmux session.

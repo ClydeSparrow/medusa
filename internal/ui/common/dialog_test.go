@@ -160,3 +160,49 @@ func TestDialogInputClickCancelAfterLongDescriptions(t *testing.T) {
 		t.Fatalf("unexpected result: %+v", res)
 	}
 }
+
+// newLaunchOptionsDialog mirrors the New Claude Tab layout: a select plus
+// Fullscreen and Chrome checkboxes in slots 3 and 4.
+func newLaunchOptionsDialog() *Dialog {
+	d := NewInputDialog("customize", "New Claude Tab", "")
+	d.SetInputHidden(true)
+	d.SetSelect("Starting Mode:", []SelectOption{{Value: "auto", Label: "Auto"}}, "auto")
+	d.SetCheckbox3("Fullscreen TUI", true)
+	d.SetCheckbox4("Chrome", false)
+	d.SetSize(120, 40)
+	d.Show()
+	return d
+}
+
+func TestDialogCheckbox4TogglesOnClick(t *testing.T) {
+	d := newLaunchOptionsDialog()
+
+	_ = clickRegion(t, d, dialogIDCheckbox4)
+
+	if !d.Checkbox4Value() {
+		t.Fatal("clicking checkbox 4 must toggle it on")
+	}
+	if !d.Checkbox3Value() {
+		t.Fatal("clicking checkbox 4 must not touch checkbox 3")
+	}
+}
+
+// TestDialogCheckbox4KeyboardToggleAndResult walks the focus ring onto the
+// fourth checkbox, toggles it with space, and checks it lands in the result.
+func TestDialogCheckbox4KeyboardToggleAndResult(t *testing.T) {
+	d := newLaunchOptionsDialog()
+
+	for d.currentFocusIdx() != 4 {
+		d.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	}
+	d.Update(tea.KeyPressMsg{Code: ' ', Text: " "})
+	d.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if d.currentFocusIdx() != focusSlotSelect {
+		t.Fatalf("focus after checkbox 4 = %d, want the select slot", d.currentFocusIdx())
+	}
+
+	res, ok := d.submitInput(true)().(DialogResult)
+	if !ok || !res.Checkbox4Value || !res.Checkbox3Value {
+		t.Fatalf("result must carry both launch checkboxes: %+v", res)
+	}
+}
