@@ -25,10 +25,12 @@ const (
 // entry limit alone does not bound it, since each line may run to several
 // hundred bytes. searchReplyReserve is the share kept for the header and the
 // truncation note, and maxSearchGroupLabel keeps the header inside it.
+// maxSearchWorkspaceLabel bounds the workspace name each result line carries.
 const (
-	maxSearchReplyBytes = 8 << 10
-	searchReplyReserve  = 512
-	maxSearchGroupLabel = 80
+	maxSearchReplyBytes     = 8 << 10
+	searchReplyReserve      = 640
+	maxSearchGroupLabel     = 80
+	maxSearchWorkspaceLabel = 60
 )
 
 // searchDateLayout is the date-only form `since` accepts besides RFC3339.
@@ -48,11 +50,14 @@ var errEmptySearch = errors.New("give a query, a kind or a since date — an emp
 
 // journalSearchFilter is a search request after validation. A zero kind or
 // since means "any"; keywords are lower-cased and all of them must match.
+// limitCapped records that the caller asked for more than maxSearchLimit, so
+// the reply can say so instead of cutting silently.
 type journalSearchFilter struct {
-	keywords []string
-	kind     journal.Kind
-	since    time.Time
-	limit    int
+	keywords    []string
+	kind        journal.Kind
+	since       time.Time
+	limit       int
+	limitCapped bool
 }
 
 // newJournalSearcher builds the callback the hooks server invokes for
@@ -84,7 +89,7 @@ func newJournalSearcher(workspaces *data.WorkspaceStore, store *journal.Store) f
 			return hooks.JournalSearchResponse{Error: "journal read failed"}
 		}
 		matches := matchJournalEntriesNewestFirst(all, filter)
-		return hooks.JournalSearchResponse{Text: formatJournalSearch(ws.Group, matches, filter.limit, time.Now())}
+		return hooks.JournalSearchResponse{Text: formatJournalSearch(ws.Group, matches, filter, time.Now())}
 	}
 }
 
@@ -92,9 +97,10 @@ func newJournalSearcher(workspaces *data.WorkspaceStore, store *journal.Store) f
 // Error messages never quote them back: they reach the agent's context.
 func parseJournalSearchFilter(req hooks.JournalSearchRequest) (journalSearchFilter, error) {
 	filter := journalSearchFilter{
-		keywords: strings.Fields(strings.ToLower(journal.SanitizeText(req.Query))),
-		kind:     journal.Kind(req.Kind),
-		limit:    clampSearchLimit(req.Limit),
+		keywords:    strings.Fields(strings.ToLower(journal.SanitizeText(req.Query))),
+		kind:        journal.Kind(req.Kind),
+		limit:       clampSearchLimit(req.Limit),
+		limitCapped: req.Limit > maxSearchLimit,
 	}
 	if filter.kind != "" && !slices.Contains(searchableKinds, filter.kind) {
 		return journalSearchFilter{}, errors.New("unknown kind — use system, decision, contract, heads-up or user")
@@ -152,7 +158,8 @@ func matchJournalEntriesNewestFirst(all []journal.Entry, filter journalSearchFil
 }
 
 // journalEntryMatches applies every filter. Keywords may each match a
-// different field, but the newline join keeps one from spanning two fields.
+// different field, files included, but the newline join keeps one from
+// spanning two fields.
 func journalEntryMatches(e journal.Entry, filter journalSearchFilter) bool {
 	if filter.kind != "" && e.Kind != filter.kind {
 		return false
@@ -161,7 +168,8 @@ func journalEntryMatches(e journal.Entry, filter journalSearchFilter) bool {
 		return false
 	}
 
-	searchable := strings.ToLower(e.Text + "\n" + e.Ticket + "\n" + e.Workspace)
+	fields := append([]string{e.Text, e.Ticket, e.Workspace}, e.Files...)
+	searchable := strings.ToLower(strings.Join(fields, "\n"))
 	for _, keyword := range filter.keywords {
 		if !strings.Contains(searchable, keyword) {
 			return false
@@ -171,19 +179,23 @@ func journalEntryMatches(e journal.Entry, filter journalSearchFilter) bool {
 }
 
 // formatJournalSearch renders the reply: a header with the match count, up to
-// limit entry lines within maxSearchReplyBytes, and a note when that byte cap
-// cut entries the limit would have shown.
-func formatJournalSearch(group string, matches []journal.Entry, limit int, now time.Time) string {
+// filter.limit entry lines within maxSearchReplyBytes, and a note when that
+// byte cap cut entries the limit would have shown.
+func formatJournalSearch(group string, matches []journal.Entry, filter journalSearchFilter, now time.Time) string {
 	label := truncateRunes(journal.SanitizeText(group), maxSearchGroupLabel)
 	if len(matches) == 0 {
 		return fmt.Sprintf("[medusa journal — group %s] no entries matched", label)
 	}
 
-	wanted := matches[:min(limit, len(matches))]
+	wanted := matches[:min(filter.limit, len(matches))]
 	lines := journalLinesWithinBudget(wanted, now)
+	capNote := ""
+	if filter.limitCapped {
+		capNote = fmt.Sprintf(" (limit capped at %d)", maxSearchLimit)
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "[medusa journal — group %s] %d matching entries, showing %d of %d, newest first:\n",
-		label, len(matches), len(lines), len(matches))
+	fmt.Fprintf(&b, "[medusa journal — group %s] %d matching entries, showing %d of %d%s, newest first:\n",
+		label, len(matches), len(lines), len(matches), capNote)
 	for _, line := range lines {
 		b.WriteString(line + "\n")
 	}
@@ -200,7 +212,7 @@ func journalLinesWithinBudget(entries []journal.Entry, now time.Time) []string {
 	budget := maxSearchReplyBytes - searchReplyReserve
 	var lines []string
 	for _, e := range entries {
-		line := formatJournalEntry(e, now)
+		line := formatSearchEntry(e, now)
 		if len(line)+1 > budget {
 			break
 		}
@@ -208,4 +220,16 @@ func journalLinesWithinBudget(entries []journal.Entry, now time.Time) []string {
 		lines = append(lines, line)
 	}
 	return lines
+}
+
+// formatSearchEntry is the push's entry line with the workspace name in front.
+// The push leaves it out because its reader knows its siblings by ticket; a
+// search result may have matched on the workspace name alone.
+func formatSearchEntry(e journal.Entry, now time.Time) string {
+	line := formatJournalEntry(e, now)
+	workspace := truncateRunes(journal.SanitizeText(e.Workspace), maxSearchWorkspaceLabel)
+	if workspace == "" {
+		return line
+	}
+	return "- " + workspace + " · " + strings.TrimPrefix(line, "- ")
 }
