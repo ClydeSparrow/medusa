@@ -1,0 +1,12 @@
+2026-11-13T15:59:08.966123Z 01O 15:59:08.965 INFO  Analysis report compressed in 1008ms, zip size=898.1 kB
+2026-11-13T15:59:09.026897Z 01O 15:59:09.026 INFO  Analysis report uploaded in 61ms
+2026-11-13T15:59:09.028008Z 01O 15:59:09.027 INFO  ------------- Check Quality Gate status
+2026-11-13T15:59:09.028091Z 01O 15:59:09.027 INFO  Waiting for the analysis report to be processed (max 300s)
+2026-11-13T15:59:14.631906Z 01E 15:59:14.631 ERROR QUALITY GATE STATUS: FAILED - View details on https://quality.example.com/dashboard
+2026-11-13T15:59:15.113514Z 01O 15:59:15.113 INFO  EXECUTION FAILURE
+2026-11-13T15:59:15.115055Z 01O 15:59:15.114 INFO  Total time: 33.233s
+2026-11-13T15:59:15.720799Z 00O section_end:1794585555:step_script[0K
+2026-11-13T15:59:15.722503Z 00O+section_start:1794585555:cleanup_file_variables[0K
+2026-11-13T15:59:15.722513Z 00O+[0K[36;1mCleaning up project directory and file based variables[0;m[0;m
+2026-11-13T15:59:17.207698Z 00O section_end:1794585557:cleanup_file_variables[0K
+2026-11-13T15:59:17.964754Z 00O [31;1mERROR: Job failed: exit code 3[0;m

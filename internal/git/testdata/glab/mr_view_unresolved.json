@@ -1,0 +1,110 @@
+{
+  "Discussions": [
+    {
+      "id": "6658fc145911a3a9075ca1532ea1ac665ffc9a9a",
+      "individual_note": false,
+      "notes": [
+        {
+          "id": 495777,
+          "type": "DiffNote",
+          "body": "Change this argument; the function expects a different type\n\n[View details](https://review.example.com/issues/1)",
+          "attachment": "",
+          "title": "",
+          "file_name": "",
+          "author": {
+            "id": 2,
+            "username": "reviewer-b",
+            "email": "",
+            "name": "Reviewer B",
+            "state": "active",
+            "avatar_url": "",
+            "web_url": ""
+          },
+          "system": false,
+          "created_at": "2026-11-13T15:58:48.872Z",
+          "updated_at": "2026-11-13T15:58:48.872Z",
+          "expires_at": null,
+          "commit_id": "",
+          "position": {
+            "base_sha": "0",
+            "start_sha": "0",
+            "head_sha": "0",
+            "position_type": "text",
+            "new_path": "pkg/retry/budget_test.py",
+            "new_line": 320,
+            "old_path": "pkg/retry/budget_test.py"
+          },
+          "noteable_id": 1,
+          "noteable_type": "MergeRequest",
+          "project_id": 1,
+          "noteable_iid": 1834,
+          "resolvable": true,
+          "resolved": false,
+          "resolved_at": null,
+          "resolved_by": {
+            "id": 0,
+            "username": "",
+            "email": "",
+            "name": "",
+            "state": "",
+            "avatar_url": "",
+            "web_url": ""
+          },
+          "internal": false,
+          "confidential": false
+        }
+      ]
+    },
+    {
+      "id": "04bdc4429174b4632199f13a2eb154fc2bedb20a",
+      "individual_note": false,
+      "notes": [
+        {
+          "id": 495788,
+          "type": "DiscussionNote",
+          "body": "Change this argument; the function expects a different type\n\n[View details](https://review.example.com/issues/1)",
+          "attachment": "",
+          "title": "",
+          "file_name": "",
+          "author": {
+            "id": 2,
+            "username": "reviewer-b",
+            "email": "",
+            "name": "Reviewer B",
+            "state": "active",
+            "avatar_url": "",
+            "web_url": ""
+          },
+          "system": false,
+          "created_at": "2026-11-13T15:59:10.235Z",
+          "updated_at": "2026-11-13T15:59:10.235Z",
+          "expires_at": null,
+          "commit_id": "",
+          "position": null,
+          "noteable_id": 1,
+          "noteable_type": "MergeRequest",
+          "project_id": 1,
+          "noteable_iid": 1834,
+          "resolvable": true,
+          "resolved": false,
+          "resolved_at": null,
+          "resolved_by": {
+            "id": 0,
+            "username": "",
+            "email": "",
+            "name": "",
+            "state": "",
+            "avatar_url": "",
+            "web_url": ""
+          },
+          "internal": false,
+          "confidential": false
+        }
+      ]
+    }
+  ],
+  "iid": 1834,
+  "state": "opened",
+  "title": "Add the retry budget",
+  "web_url": "https://gitlab.example.com/group/project/-/merge_requests/1834"
+}

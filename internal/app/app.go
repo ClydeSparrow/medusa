@@ -204,6 +204,9 @@ type App struct {
 	userCommandWarnings      []string
 	commandPickerWorkspaceID string
 
+	// MR and CI status (app_mr_status.go).
+	mrChecks mrChecksState
+
 	// Hooks socket server (Claude Code lifecycle events)
 	hooksServer         *hooks.Server
 	hookWorkspaceStates map[string]hooks.EventType
@@ -431,6 +434,7 @@ func (a *App) Init() tea.Cmd {
 		a.startPTYWatchdog(),
 		a.startTmuxSyncTicker(),
 		a.startMergePoller(),
+		a.startMRStatusPoller(mrStatusFirstDelay),
 		a.checkTmuxAvailable(),
 		a.startFileWatcher(),
 		a.startPermissionWatcher(),

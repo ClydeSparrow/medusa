@@ -60,13 +60,7 @@ func (a *App) handleMergePollTick() []tea.Cmd {
 func (a *App) mergeCandidates() []mergeCandidate {
 	var candidates []mergeCandidate
 	for _, ws := range a.allWorkspaces {
-		if ws == nil || ws.Archived() || ws.IsOrphaned() || ws.Status == data.StatusMerged {
-			continue
-		}
-		if len(ws.Repos) == 0 || len(ws.Worktrees) == 0 {
-			continue
-		}
-		if ws.IsPrimaryCheckout() || ws.IsMainBranch() || ws.Branch() == ws.Base() {
+		if !pollableBranch(ws) {
 			continue
 		}
 		candidates = append(candidates, mergeCandidate{
@@ -78,6 +72,19 @@ func (a *App) mergeCandidates() []mergeCandidate {
 		})
 	}
 	return candidates
+}
+
+// pollableBranch reports whether ws's branch is worth polling against its
+// remote: live, not already merged, backed by a repo and worktree, and not the
+// repo's own checkout or base branch. The MR status poll shares the rules.
+func pollableBranch(ws *data.Workspace) bool {
+	if ws == nil || ws.Archived() || ws.IsOrphaned() || ws.Status == data.StatusMerged {
+		return false
+	}
+	if len(ws.Repos) == 0 || len(ws.Worktrees) == 0 {
+		return false
+	}
+	return !ws.IsPrimaryCheckout() && !ws.IsMainBranch() && ws.Branch() != ws.Base()
 }
 
 // detectMergedWorkspaces runs the detection pass off the UI thread and reports

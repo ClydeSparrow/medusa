@@ -1,0 +1,189 @@
+{
+  "id": 98123,
+  "iid": 1,
+  "project_id": 1,
+  "status": "success",
+  "source": "merge_request_event",
+  "ref": "refs/merge-requests/1834/head",
+  "name": "",
+  "sha": "0000000000000000000000000000000000000001",
+  "before_sha": "0000000000000000000000000000000000000000",
+  "tag": false,
+  "yaml_errors": "",
+  "user": null,
+  "updated_at": "2026-11-13T15:59:19.327Z",
+  "created_at": "2026-11-13T15:51:58.28Z",
+  "started_at": "2026-11-13T15:52:20.582Z",
+  "finished_at": "2026-11-13T15:59:19.294Z",
+  "committed_at": null,
+  "duration": 426,
+  "queued_duration": 22,
+  "coverage": "",
+  "web_url": "https://gitlab.example.com/group/project/-/pipelines/98123",
+  "detailed_status": {
+    "icon": "status_warning",
+    "text": "Warning",
+    "label": "passed with warnings",
+    "group": "success-with-warnings",
+    "tooltip": "passed with warnings",
+    "has_details": false,
+    "details_path": "/group/project/-/pipelines/98123",
+    "illustration": null,
+    "favicon": "/assets/ci_favicons/favicon_status_success-8451333011eee8ce9f2ab25dc487fe24a8758c694827a582f17f42b0a90446a2.png"
+  },
+  "jobs": [
+    {
+      "commit": null,
+      "coverage": 0,
+      "allow_failure": true,
+      "created_at": "2026-11-13T15:51:58.897Z",
+      "started_at": null,
+      "finished_at": null,
+      "erased_at": null,
+      "duration": 0,
+      "queued_duration": 0,
+      "artifacts_expire_at": null,
+      "tag_list": [],
+      "id": 3064634,
+      "name": "create-release",
+      "pipeline": {
+        "id": 98123,
+        "project_id": 1,
+        "ref": "refs/merge-requests/1834/head",
+        "sha": "0000000000000000000000000000000000000001",
+        "status": "success"
+      },
+      "ref": "refs/merge-requests/1834/head",
+      "artifacts": [],
+      "artifacts_file": {
+        "filename": "",
+        "size": 0
+      },
+      "runner": null,
+      "stage": "deploy-production",
+      "status": "skipped",
+      "failure_reason": "",
+      "tag": false,
+      "web_url": "https://gitlab.example.com/group/project/-/jobs/3064634",
+      "project": {
+        "ci_job_token_scope_enabled": false
+      },
+      "user": null
+    },
+    {
+      "commit": null,
+      "coverage": 0,
+      "allow_failure": true,
+      "created_at": "2026-11-13T15:51:58.897Z",
+      "started_at": null,
+      "finished_at": null,
+      "erased_at": null,
+      "duration": 0,
+      "queued_duration": 0,
+      "artifacts_expire_at": null,
+      "tag_list": [],
+      "id": 3064633,
+      "name": "deploy-production",
+      "pipeline": {
+        "id": 98123,
+        "project_id": 1,
+        "ref": "refs/merge-requests/1834/head",
+        "sha": "0000000000000000000000000000000000000001",
+        "status": "success"
+      },
+      "ref": "refs/merge-requests/1834/head",
+      "artifacts": [],
+      "artifacts_file": {
+        "filename": "",
+        "size": 0
+      },
+      "runner": null,
+      "stage": "deploy-production",
+      "status": "manual",
+      "failure_reason": "",
+      "tag": false,
+      "web_url": "https://gitlab.example.com/group/project/-/jobs/3064633",
+      "project": {
+        "ci_job_token_scope_enabled": false
+      },
+      "user": null
+    },
+    {
+      "commit": null,
+      "coverage": 0,
+      "allow_failure": true,
+      "created_at": "2026-11-13T15:51:58.897Z",
+      "started_at": "2026-11-13T15:52:24.045Z",
+      "finished_at": "2026-11-13T15:52:43.701Z",
+      "erased_at": null,
+      "duration": 19.656057,
+      "queued_duration": 11.089378,
+      "artifacts_expire_at": "2026-11-20T15:52:41.907Z",
+      "tag_list": [],
+      "id": 3064631,
+      "name": "trivy-secret",
+      "pipeline": {
+        "id": 98123,
+        "project_id": 1,
+        "ref": "refs/merge-requests/1834/head",
+        "sha": "0000000000000000000000000000000000000001",
+        "status": "success"
+      },
+      "ref": "refs/merge-requests/1834/head",
+      "artifacts": [],
+      "artifacts_file": {
+        "filename": "",
+        "size": 0
+      },
+      "runner": null,
+      "stage": "security",
+      "status": "success",
+      "failure_reason": "",
+      "tag": false,
+      "web_url": "https://gitlab.example.com/group/project/-/jobs/3064631",
+      "project": {
+        "ci_job_token_scope_enabled": false
+      },
+      "user": null
+    },
+    {
+      "commit": null,
+      "coverage": 0,
+      "allow_failure": true,
+      "created_at": "2026-11-13T15:51:58.897Z",
+      "started_at": "2026-11-13T15:58:13.831Z",
+      "finished_at": "2026-11-13T15:59:18.133Z",
+      "erased_at": null,
+      "duration": 64.302096,
+      "queued_duration": 2.921657,
+      "artifacts_expire_at": null,
+      "tag_list": [],
+      "id": 3064626,
+      "name": "sonarscanner",
+      "pipeline": {
+        "id": 98123,
+        "project_id": 1,
+        "ref": "refs/merge-requests/1834/head",
+        "sha": "0000000000000000000000000000000000000001",
+        "status": "success"
+      },
+      "ref": "refs/merge-requests/1834/head",
+      "artifacts": [],
+      "artifacts_file": {
+        "filename": "",
+        "size": 0
+      },
+      "runner": null,
+      "stage": "code-quality",
+      "status": "failed",
+      "failure_reason": "script_failure",
+      "tag": false,
+      "web_url": "https://gitlab.example.com/group/project/-/jobs/3064626",
+      "project": {
+        "ci_job_token_scope_enabled": false
+      },
+      "user": null
+    }
+  ],
+  "variables": []
+}

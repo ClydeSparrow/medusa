@@ -62,6 +62,9 @@ func (m *Model) workspacePending(ws *data.Workspace) bool {
 // call this so their line counts cannot drift.
 func (m *Model) nameChunks(ws *data.Workspace, selected bool, contentWidth int) []string {
 	width := contentWidth - nameIndent
+	if _, badge := m.mrBadgeText(ws, contentWidth); badge != "" {
+		width -= lipgloss.Width(badge) + 1
+	}
 	if width < 1 {
 		width = 1
 	}
@@ -187,7 +190,11 @@ func (m *Model) renderWorkspaceNameLines(ws *data.Workspace, selected bool, cont
 	contPrefix := contPrefixStyle.Render(strings.Repeat(" ", nameIndent))
 
 	lines := make([]string, 0, len(chunks))
-	lines = append(lines, prefix+style.Render(chunks[0])+statusText)
+	badge := ""
+	if mr, text := m.mrBadgeText(ws, contentWidth); text != "" {
+		badge = renderMRBadge(mr, text, selected)
+	}
+	lines = append(lines, prefix+style.Render(chunks[0])+badge+statusText)
 	for _, c := range chunks[1:] {
 		lines = append(lines, contPrefix+style.Render(c))
 	}

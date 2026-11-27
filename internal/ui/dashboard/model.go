@@ -104,10 +104,11 @@ type Model struct {
 	spinnerActive      bool                       // Whether spinner ticks are active
 
 	// Agent activity state
-	activeWorkspaceIDs   map[string]bool   // Workspace IDs with active agents
-	workspaceAgentStates map[string]int    // Workspace ID -> agent state (0=idle, 1=running, 2=active)
-	unreadWorkspaces     map[string]bool   // Workspace IDs with unread changes
-	hookStates           map[string]string // Workspace ID -> last hook event type
+	activeWorkspaceIDs   map[string]bool    // Workspace IDs with active agents
+	workspaceAgentStates map[string]int     // Workspace ID -> agent state (0=idle, 1=running, 2=active)
+	unreadWorkspaces     map[string]bool    // Workspace IDs with unread changes
+	hookStates           map[string]string  // Workspace ID -> last hook event type
+	mrBadges             map[string]MRBadge // Workspace ID -> MR/CI badge (dashboard_mr_badge.go)
 
 	// Styles
 	styles common.Styles
