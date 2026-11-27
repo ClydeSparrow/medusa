@@ -24,6 +24,9 @@ func (a *App) resizeOverlays() {
 	if a.mrChecks.overlay != nil {
 		a.mrChecks.overlay.SetSize(a.width, a.height)
 	}
+	if a.mrChecks.monitor != nil {
+		a.mrChecks.monitor.SetSize(a.width, a.height)
+	}
 	if a.launch.repoOverlay != nil {
 		a.launch.repoOverlay.SetSize(a.width, a.height)
 	}
@@ -228,7 +231,10 @@ func (a *App) routeOverlayInput(msg tea.Msg, cmds *[]tea.Cmd) bool {
 		*cmds = append(*cmds, cmd)
 		return true
 	}
-	return a.routeChecksOverlayInput(msg, cmds)
+	if a.routeChecksOverlayInput(msg, cmds) {
+		return true
+	}
+	return a.routeMRMonitorInput(msg, cmds)
 }
 
 // routeChecksOverlayInput gives the checks overlay every key while it is up.

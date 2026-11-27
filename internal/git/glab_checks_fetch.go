@@ -127,6 +127,7 @@ func (rc *RepoChecks) loadThreads() error {
 		return err
 	}
 	rc.Threads, err = ParseUnresolvedThreads(out)
+	rc.ThreadsLoaded = err == nil
 	return err
 }
 

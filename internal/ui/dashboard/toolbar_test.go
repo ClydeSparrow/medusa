@@ -7,12 +7,17 @@ import (
 	"github.com/Skowt/medusa/internal/messages"
 )
 
+// startupDashboardWidth is the layout's default sidebar width
+// (layout.NewManager startupLeftWidth).
+const startupDashboardWidth = 35
+
 // TestToolbarFitsOneRow guards the coupling between the toolbar's column count
 // and toolbarHeight, which always reports a single row: a wrapped second row
-// renders outside the space the layout reserved for the toolbar.
+// renders outside the space the layout reserved for the toolbar. It runs at
+// the default sidebar width, so a new button that does not fit there fails.
 func TestToolbarFitsOneRow(t *testing.T) {
 	m := New()
-	m.width = 40
+	m.width = startupDashboardWidth
 	rendered := m.renderToolbar()
 	if got := strings.Count(rendered, "\n"); got != 0 {
 		t.Errorf("toolbar rendered %d extra rows, want a single row: %q", got, rendered)
@@ -31,7 +36,7 @@ func TestToolbarShowsSkillUsageButton(t *testing.T) {
 	m := New()
 	m.width = 40
 	rendered := m.renderToolbar()
-	for _, want := range []string{"[?]", "[M]", "[S]", "[U]"} {
+	for _, want := range []string{"[?]", "[M]", "[MR]", "[S]", "[U]"} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("toolbar %q missing %s", rendered, want)
 		}

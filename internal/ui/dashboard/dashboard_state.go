@@ -136,40 +136,9 @@ func (m *Model) rebuildRows() {
 		all = append(all, ws)
 	}
 
-	// Sort by Created ascending (oldest first, newest at bottom)
-	sort.SliceStable(all, func(i, j int) bool {
-		if all[i].Created.Equal(all[j].Created) {
-			return all[i].Name < all[j].Name
-		}
-		return all[i].Created.Before(all[j].Created)
-	})
-
-	// Partition workspaces by user group. Groups are derived from distinct non-empty Group values.
-	groupMembers := make(map[string][]*data.Workspace)
-	var ungrouped []*data.Workspace
-
-	for _, ws := range all {
-		if ws.Group == "" {
-			ungrouped = append(ungrouped, ws)
-			continue
-		}
-		groupMembers[ws.Group] = append(groupMembers[ws.Group], ws)
-	}
-
-	if len(ungrouped) > 0 {
-		groupMembers[""] = ungrouped
-	}
-
-	// Sections come out in the user's manual order first, then alphabetically —
-	// see orderedGroupLabels. The Ungrouped pseudo-section is a section like any
-	// other so it can be moved too; unmoved, it stays last.
-	labels := make([]string, 0, len(groupMembers))
-	for g := range groupMembers {
-		labels = append(labels, g)
-	}
-	for _, key := range orderedGroupLabels(labels, m.groupOrder) {
+	keys, groupMembers := groupSections(all, m.groupOrder)
+	for _, key := range keys {
 		members := groupMembers[key]
-		data.SortByOrder(members)
 		label := key
 		if key == "" {
 			label = ungroupedLabel

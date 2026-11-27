@@ -537,8 +537,10 @@ it. Env values are still exported unquoted, so a path with a space breaks them.
 ### MR & CI status
 
 Dashboard rows carry **no MR/CI mark** — the sidebar is too crowded for one.
-MR/CI information lives in the checks overlay: `Ctrl-a C` opens it for the
-active workspace (`internal/ui/checks`, routed last in `routeOverlayInput`).
+MR/CI information lives in two places: the checks overlay, which `Ctrl-a C`
+opens for the active workspace (`internal/ui/checks`), and the full-screen
+MR & CI monitor (below). In `routeOverlayInput` the checks overlay comes
+before the monitor, because the monitor opens the overlay on top of itself.
 
 **Data source is the glab CLI**, run in each repo's worktree
 (`internal/git/glab_checks_fetch.go`): `mr list --source-branch=<b>` (the open
@@ -564,6 +566,28 @@ out; a checks-overlay load overwrites its one workspace's entry. Without glab on
 **A failed glab call shows `?`, never an older green.** Any error in the MR,
 pipeline or thread lookup makes that repo `CheckUnknown`, and an unrecognised
 pipeline status maps to unknown too.
+
+**MR & CI monitor** (`internal/ui/mrmonitor`, `app_mr_monitor.go`): `Ctrl-a M`
+or the `[MR]` toolbar button. One line per repo of every live workspace
+(archived and orphaned left out; `dashboard.LiveWorkspaces` gives sidebar order
+and shares `groupSections` with `rebuildRows`). Workspaces sort by their worst
+repo — failed, running, `?`, passed, MR without pipeline, no MR — then by
+sidebar order. It reads only `mrChecksState.cache`; there is no second poll
+loop. A repo with no cache entry (no upstream, or not polled yet) shows no MR.
+The title says how old the cache is (`polledAt`). Keys: `j/k`, click selects,
+`Enter` opens the checks overlay limited to that workspace **and repo**
+(`checks.Overlay.OpenRepo`, filled from the cache at once, then reloaded),
+`s` opens the same overlay and runs its send-failed-job path, so the preview and
+paste-only rules are unchanged, `o` opens the MR, `r` runs a pass now (queued
+behind one in flight, `passQueued`), `esc`/`q` closes. The monitor swallows
+every key, click, wheel and paste while open.
+
+**Extra glab calls only while the monitor is open.** The poller's `ci get
+--with-job-details` already carries the failed job and running progress. Thread
+counts need `mr view --unresolved`, one more call per open MR, so a pass fetches
+them only while the monitor is visible (`fetchMRStatus(…, withThreads)`);
+opening the monitor starts such a pass. `RepoChecks.ThreadsLoaded` tells "no
+threads" from "not fetched", and the monitor shows a count only when loaded.
 
 **Sending to the agent.** `s` sends the selected failed job's log (or the only
 failed one): the last 200 lines, stripped of ANSI, carriage-return overwrites,

@@ -129,6 +129,11 @@ func (a *App) composeOverlays(canvas *lipgloss.Canvas) {
 		canvas.Compose(compositor.NewStringDrawable(view, x, y))
 	}
 
+	// MR & CI monitor: full screen, under the checks overlay it opens
+	if a.mrMonitorVisible() {
+		canvas.Compose(compositor.NewStringDrawable(a.mrChecks.monitor.View(time.Now()), 0, 0))
+	}
+
 	// MR & CI checks overlay
 	if a.checksOverlayVisible() {
 		checksView := a.mrChecks.overlay.View()

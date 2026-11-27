@@ -242,6 +242,9 @@ func (a *App) handlePrefixCommand(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	case key.Matches(msg, a.keymap.Checks):
 		return true, a.openChecksOverlay()
 
+	case key.Matches(msg, a.keymap.MRMonitor):
+		return true, a.toggleMRMonitor()
+
 	case key.Matches(msg, a.keymap.CloseTab):
 		if a.focusedPane == messages.PaneTerminal {
 			return true, a.sidebarTerminal.CloseActiveTab()

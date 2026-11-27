@@ -65,6 +65,7 @@ const (
 	toolbarMonitor
 	toolbarSettings
 	toolbarSkillUsage
+	toolbarMRMonitor
 )
 
 // toolbarButton tracks a clickable button in the toolbar

@@ -97,6 +97,7 @@ func defaultHelpSections() []HelpSection {
 			Bindings: []HelpBinding{
 				{"h/j/k/l", "Focus pane (←↑↓→)"},
 				{"m", "Toggle monitor"},
+				{"M", "MR & CI monitor: every workspace's MRs and pipelines"},
 				{"K", "Cleanup tmux"},
 				{"?", "This help"},
 			},

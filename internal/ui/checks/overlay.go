@@ -62,6 +62,7 @@ type Overlay struct {
 	showKeymapHints bool
 
 	workspaceID, workspaceName string
+	repo                       string // "" shows every repo
 	loading                    bool
 	repos                      []git.RepoChecks
 	jobs                       []JobRef
@@ -88,10 +89,21 @@ func (o *Overlay) Open(workspaceID, workspaceName string) {
 	o.workspaceID, o.workspaceName = workspaceID, workspaceName
 }
 
+// OpenRepo shows the overlay for one repo of a workspace; loads that list
+// every repo are filtered down to it.
+func (o *Overlay) OpenRepo(workspaceID, workspaceName, repo string) {
+	o.Open(workspaceID, workspaceName)
+	o.repo = repo
+}
+
+// Repo returns the repo the overlay is limited to, or "".
+func (o *Overlay) Repo() string { return o.repo }
+
 // SetRepos replaces the displayed data after a load or refresh.
 func (o *Overlay) SetRepos(repos []git.RepoChecks) {
 	o.loading, o.note = false, ""
-	o.repos = repos
+	o.repos = o.shownRepos(repos)
+	repos = o.repos
 	o.jobs, o.threads = nil, nil
 	o.picked = map[int]bool{}
 	for _, r := range repos {
@@ -104,6 +116,26 @@ func (o *Overlay) SetRepos(repos []git.RepoChecks) {
 	}
 	o.jobCursor, o.threadCursor = clamp(o.jobCursor, len(o.jobs)), clamp(o.threadCursor, len(o.threads))
 }
+
+func (o *Overlay) shownRepos(repos []git.RepoChecks) []git.RepoChecks {
+	if o.repo == "" {
+		return repos
+	}
+	var shown []git.RepoChecks
+	for _, r := range repos {
+		if r.Repo == o.repo {
+			shown = append(shown, r)
+		}
+	}
+	return shown
+}
+
+// MarkLoading shows "Refreshing…" over data already on screen.
+func (o *Overlay) MarkLoading() { o.loading = true }
+
+// SendFailedJob is the `s` key from outside the overlay: it asks to send the
+// selected failed job, or the only one.
+func (o *Overlay) SendFailedJob() Action { return o.sendJob() }
 
 // jobOrder ranks job statuses for display: failures first.
 var jobOrder = map[string]int{"failed": 0, "running": 1, "pending": 2, "canceled": 3, "success": 4}
