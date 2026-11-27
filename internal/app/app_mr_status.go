@@ -11,6 +11,7 @@ import (
 	"github.com/Skowt/medusa/internal/logging"
 	"github.com/Skowt/medusa/internal/ui/checks"
 	"github.com/Skowt/medusa/internal/ui/common"
+	"github.com/Skowt/medusa/internal/ui/mrmonitor"
 )
 
 // mrStatusFirstDelay is how soon after startup the first MR/CI pass runs; the
@@ -20,7 +21,9 @@ const mrStatusFirstDelay = 10 * time.Second
 // mrChecksState is the App's MR/CI state (app_mr_status.go, app_checks*.go).
 type mrChecksState struct {
 	pollInFlight bool
+	passQueued   bool // a refresh asked for while a pass was in flight
 	overlay      *checks.Overlay
+	monitor      *mrmonitor.Model
 	pending      pendingPaste
 	paster       agentPaster // nil means the center pane
 	// cache is the last pass's result per workspace; polledAt is when it
@@ -64,8 +67,7 @@ func (a *App) handleMRStatusTick() []tea.Cmd {
 	if a.mrChecks.pollInFlight {
 		return []tea.Cmd{rearm}
 	}
-	a.mrChecks.pollInFlight = true
-	return []tea.Cmd{fetchMRStatus(a.mrCandidates()), rearm}
+	return []tea.Cmd{a.startMRPass(), rearm}
 }
 
 // mrCandidates lists every pollable workspace with one entry per repo.
@@ -94,12 +96,13 @@ func workspaceMRRepos(ws *data.Workspace) []mrRepo {
 }
 
 // fetchMRStatus runs the lookups off the UI thread. A repo whose branch has
-// no upstream is skipped: it cannot have an MR yet.
-func fetchMRStatus(candidates []mrCandidate) tea.Cmd {
+// no upstream is skipped: it cannot have an MR yet. withThreads adds one
+// `mr view` per open MR; it is set only while the monitor is open.
+func fetchMRStatus(candidates []mrCandidate, withThreads bool) tea.Cmd {
 	return func() tea.Msg {
 		result := mrStatusResult{checks: map[data.WorkspaceID][]git.RepoChecks{}}
 		for _, c := range candidates {
-			result.checks[c.id] = fetchRepoChecks(c.repos, false)
+			result.checks[c.id] = fetchRepoChecks(c.repos, withThreads)
 		}
 		return result
 	}
@@ -121,8 +124,9 @@ func fetchRepoChecks(repos []mrRepo, withThreads bool) []git.RepoChecks {
 }
 
 // handleMRStatusResult replaces the cache whole, keeping only workspaces that
-// still exist, so a workspace whose MR closed drops out of the monitor.
-func (a *App) handleMRStatusResult(msg mrStatusResult) {
+// still exist, so a workspace whose MR closed drops out of the monitor. A
+// refresh queued behind this pass starts now.
+func (a *App) handleMRStatusResult(msg mrStatusResult) tea.Cmd {
 	a.mrChecks.pollInFlight = false
 	cache := make(map[data.WorkspaceID][]git.RepoChecks, len(msg.checks))
 	for id, repos := range msg.checks {
@@ -132,4 +136,11 @@ func (a *App) handleMRStatusResult(msg mrStatusResult) {
 	}
 	a.mrChecks.cache = cache
 	a.mrChecks.polledAt = time.Now()
+	var next tea.Cmd
+	if a.mrChecks.passQueued {
+		a.mrChecks.passQueued = false
+		next = a.startMRPass()
+	}
+	a.refreshMRMonitor()
+	return next
 }

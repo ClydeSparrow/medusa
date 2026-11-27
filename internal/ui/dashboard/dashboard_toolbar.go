@@ -19,6 +19,7 @@ func (m *Model) toolbarItems() []toolbarItem {
 	return []toolbarItem{
 		{kind: toolbarHelp, label: "?"},
 		{kind: toolbarMonitor, label: "M"},
+		{kind: toolbarMRMonitor, label: "MR"},
 		{kind: toolbarSettings, label: "S"},
 		{kind: toolbarSkillUsage, label: "U"},
 	}
@@ -34,6 +35,8 @@ func (m *Model) toolbarCommand(kind toolbarButtonKind) tea.Cmd {
 		return func() tea.Msg { return messages.ShowSettingsDialog{} }
 	case toolbarSkillUsage:
 		return func() tea.Msg { return messages.OpenSkillUsage{} }
+	case toolbarMRMonitor:
+		return func() tea.Msg { return messages.ToggleMRMonitor{} }
 	default:
 		return nil
 	}

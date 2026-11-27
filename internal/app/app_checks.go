@@ -63,10 +63,29 @@ func (a *App) openChecksOverlay() tea.Cmd {
 	case !git.GlabAvailable():
 		return a.toast.ShowInfo("MR & CI checks need the glab CLI")
 	}
+	return a.showChecksOverlay(ws, "")
+}
+
+// openChecksForRepo opens the overlay for one repo of a workspace, filled
+// from the cache at once and then reloaded.
+func (a *App) openChecksForRepo(workspaceID, repo string) tea.Cmd {
+	ws := a.findWorkspaceByID(workspaceID)
+	if ws == nil {
+		return a.toast.ShowWarning("The workspace was removed")
+	}
+	cmd := a.showChecksOverlay(ws, repo)
+	if cached, ok := a.mrChecks.cache[ws.ID()]; ok {
+		a.mrChecks.overlay.SetRepos(cached)
+		a.mrChecks.overlay.MarkLoading()
+	}
+	return cmd
+}
+
+func (a *App) showChecksOverlay(ws *data.Workspace, repo string) tea.Cmd {
 	if a.mrChecks.overlay == nil {
 		a.mrChecks.overlay = checks.New()
 	}
-	a.mrChecks.overlay.Open(string(ws.ID()), ws.Name)
+	a.mrChecks.overlay.OpenRepo(string(ws.ID()), ws.Name, repo)
 	a.mrChecks.overlay.SetSize(a.width, a.height)
 	a.mrChecks.overlay.SetShowKeymapHints(a.config == nil || a.config.UI.ShowKeymapHints)
 	a.mrChecks.pending = pendingPaste{}
@@ -90,6 +109,7 @@ func (a *App) handleChecksLoaded(msg checksLoaded) {
 		a.mrChecks.cache = map[data.WorkspaceID][]git.RepoChecks{}
 	}
 	a.mrChecks.cache[msg.workspaceID] = msg.repos
+	a.refreshMRMonitor()
 	if o := a.mrChecks.overlay; o != nil && o.Visible() && o.WorkspaceID() == string(msg.workspaceID) {
 		o.SetRepos(msg.repos)
 	}
@@ -101,7 +121,11 @@ func (a *App) checksOverlayVisible() bool {
 
 // handleChecksKey runs one key press through the overlay and acts on it.
 func (a *App) handleChecksKey(msg tea.KeyPressMsg) tea.Cmd {
-	action := a.mrChecks.overlay.Update(msg)
+	return a.runChecksAction(a.mrChecks.overlay.Update(msg))
+}
+
+// runChecksAction acts on what the overlay asked for.
+func (a *App) runChecksAction(action checks.Action) tea.Cmd {
 	switch action.Kind {
 	case checks.ActionClose:
 		a.mrChecks.pending = pendingPaste{}

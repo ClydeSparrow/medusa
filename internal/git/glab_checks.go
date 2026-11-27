@@ -190,14 +190,16 @@ func PipelineState(p *Pipeline) CheckState {
 }
 
 // RepoChecks is one repo's MR, pipeline and (when asked for) open threads.
-// Err is set whenever State is CheckUnknown.
+// Err is set whenever State is CheckUnknown. ThreadsLoaded tells "no open
+// threads" apart from "threads not fetched".
 type RepoChecks struct {
-	Repo     string
-	Dir      string
-	Branch   string
-	MR       *MergeRequest
-	Pipeline *Pipeline
-	Threads  []Discussion
-	State    CheckState
-	Err      error
+	Repo          string
+	Dir           string
+	Branch        string
+	MR            *MergeRequest
+	Pipeline      *Pipeline
+	Threads       []Discussion
+	ThreadsLoaded bool
+	State         CheckState
+	Err           error
 }

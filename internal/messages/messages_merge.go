@@ -16,3 +16,6 @@ type WorkspaceMergedDetected struct {
 	Name   string
 	Reason string
 }
+
+// ToggleMRMonitor opens or closes the full-screen MR & CI monitor.
+type ToggleMRMonitor struct{}

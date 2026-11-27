@@ -75,7 +75,9 @@ func (a *App) routeSystemMsg(msg tea.Msg, cmds *[]tea.Cmd) bool {
 	case mrStatusTick:
 		*cmds = append(*cmds, a.handleMRStatusTick()...)
 	case mrStatusResult:
-		a.handleMRStatusResult(msg)
+		*cmds = append(*cmds, a.handleMRStatusResult(msg))
+	case messages.ToggleMRMonitor:
+		*cmds = append(*cmds, a.toggleMRMonitor())
 	case checksLoaded:
 		a.handleChecksLoaded(msg)
 	case repoScanResult:

@@ -48,6 +48,9 @@ func (o *Overlay) View() string {
 
 func (o *Overlay) title() string {
 	text := "Checks — " + o.workspaceName
+	if o.repo != "" {
+		text += " · " + o.repo
+	}
 	switch o.mode {
 	case ModeThreads:
 		text = "Pick review threads to send"
