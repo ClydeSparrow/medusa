@@ -20,8 +20,9 @@ type UserCommand struct {
 
 // loadUserCommands reads the "commands" array from the config file. Entries
 // are decoded one at a time so a single malformed entry costs only itself;
-// entries without a name or command, or reusing an earlier entry's key, are
-// dropped with a warning. A missing file yields nothing and no warning.
+// entries without a name or command are dropped with a warning. An entry
+// reusing an earlier entry's key stays in the list without its key, also with
+// a warning. A missing file yields nothing and no warning.
 func loadUserCommands(path string) ([]UserCommand, []string) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -37,10 +38,14 @@ func loadUserCommands(path string) ([]UserCommand, []string) {
 	var warnings []string
 	usedKeys := map[string]string{}
 	for i, entry := range file.Commands {
-		cmd, problem := parseUserCommand(entry, usedKeys)
+		cmd, problem := parseUserCommand(entry)
 		if problem != "" {
 			warnings = append(warnings, fmt.Sprintf("command #%d skipped: %s", i+1, problem))
 			continue
+		}
+		if owner, taken := usedKeys[cmd.Key]; taken && cmd.Key != "" {
+			warnings = append(warnings, fmt.Sprintf("command %q has no key: %q is already used by %q", cmd.Name, cmd.Key, owner))
+			cmd.Key = ""
 		}
 		if cmd.Key != "" {
 			usedKeys[cmd.Key] = cmd.Name
@@ -52,7 +57,7 @@ func loadUserCommands(path string) ([]UserCommand, []string) {
 
 // parseUserCommand decodes and validates one entry. It returns a non-empty
 // problem when the entry must be skipped.
-func parseUserCommand(entry json.RawMessage, usedKeys map[string]string) (UserCommand, string) {
+func parseUserCommand(entry json.RawMessage) (UserCommand, string) {
 	var cmd UserCommand
 	if err := json.Unmarshal(entry, &cmd); err != nil {
 		return cmd, err.Error()
@@ -65,9 +70,6 @@ func parseUserCommand(entry json.RawMessage, usedKeys map[string]string) (UserCo
 		return cmd, "missing name"
 	case cmd.Command == "":
 		return cmd, fmt.Sprintf("%q has no command", cmd.Name)
-	}
-	if owner, taken := usedKeys[cmd.Key]; taken && cmd.Key != "" {
-		return cmd, fmt.Sprintf("%q: key %q already used by %q", cmd.Name, cmd.Key, owner)
 	}
 	return cmd, ""
 }

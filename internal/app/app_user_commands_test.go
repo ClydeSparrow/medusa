@@ -99,16 +99,16 @@ func TestShouldStartCommandFromItsOwnPrefixKey(t *testing.T) {
 	}
 }
 
-// Breaks if a command bound to a built-in prefix key is kept: it could never
-// run, and the user would get no hint why.
-func TestShouldSkipCommandWhoseKeyIsBuiltInPrefixKey(t *testing.T) {
+// Breaks if a command bound to a built-in prefix key is dropped from the
+// picker, keeps a key that could never run it, or gives the user no hint why.
+func TestShouldDropOnlyTheKeyOfCommandBoundToBuiltInPrefixKey(t *testing.T) {
 	a, _ := newCommandTestApp(t,
 		config.UserCommand{Name: "lazygit", Command: "lazygit", Key: "g"},
 		config.UserCommand{Name: "tests", Command: "make test"},
 	)
 
-	if len(a.userCommands) != 1 || a.userCommands[0].Name != "tests" {
-		t.Fatalf("userCommands = %+v, want only tests", a.userCommands)
+	if len(a.userCommands) != 2 || a.userCommands[0].Name != "lazygit" || a.userCommands[0].Key != "" {
+		t.Fatalf("userCommands = %+v, want lazygit without its key, then tests", a.userCommands)
 	}
 	if len(a.userCommandWarnings) != 1 || !strings.Contains(a.userCommandWarnings[0], "lazygit") {
 		t.Fatalf("warnings = %q, want one naming lazygit", a.userCommandWarnings)
