@@ -45,7 +45,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			DialogSelectBranchMode, DialogCustomBranch, DialogSelectRecentRepos, DialogCloseTab, DialogSetProfileForCreate, DialogQuickDuplicate,
 			DialogArchiveWorkspace, DialogArchivedWorkspace, DialogSetNote,
 			DialogSetWorkspaceGroup, DialogSetGroupForCreate, DialogRenameGroup, DialogDeleteGroup,
-			DialogRunCommand:
+			DialogRunCommand, DialogRunCommandRepo:
 			return a, a.safeCmd(a.handleDialogResult(result))
 		case DialogJournalPost:
 			return a, a.safeCmd(a.handleJournalPostResult(result))

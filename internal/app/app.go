@@ -200,9 +200,9 @@ type App struct {
 	journalCursors *journal.CursorStore
 
 	// User commands (app_user_commands.go).
-	userCommands             []config.UserCommand
-	userCommandWarnings      []string
-	commandPickerWorkspaceID string
+	userCommands        []config.UserCommand
+	userCommandWarnings []string
+	commandPicker       commandPickerState
 
 	// MR and CI status (app_mr_status.go).
 	mrChecks mrChecksState

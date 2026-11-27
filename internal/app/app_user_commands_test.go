@@ -85,6 +85,9 @@ func TestShouldLaunchPickedCommandInWorkspaceRootWithRunScriptEnv(t *testing.T) 
 	if launch.Env["MEDUSA_WORKSPACE_ROOT"] != ws.Root() || launch.Env["ROOT_WORKSPACE_PATH"] == "" || launch.Env["WORKSPACE_PORT"] == "" {
 		t.Fatalf("env misses run-script vars: %v", launch.Env)
 	}
+	if launch.Dir != "" || launch.Env["MEDUSA_REPO_PATH"] != ws.Root() || launch.Env["MEDUSA_REPO_NAME"] != "repo" {
+		t.Fatalf("single repo: dir=%q env=%v, want no dir override and the repo's path and name", launch.Dir, launch.Env)
+	}
 	if !launch.UserCommand || launch.CloseOnExit {
 		t.Fatalf("keep_open command: UserCommand=%v CloseOnExit=%v, want true/false", launch.UserCommand, launch.CloseOnExit)
 	}
@@ -115,5 +118,74 @@ func TestShouldDropOnlyTheKeyOfCommandBoundToBuiltInPrefixKey(t *testing.T) {
 	}
 	if len(a.userCommandWarnings) != 1 || !strings.Contains(a.userCommandWarnings[0], "lazygit") {
 		t.Fatalf("warnings = %q, want one naming lazygit", a.userCommandWarnings)
+	}
+}
+
+func newMultiRepoCommandTestApp(t *testing.T, commands ...config.UserCommand) (*App, *data.Workspace) {
+	t.Helper()
+	a, single := newCommandTestApp(t, commands...)
+	umbrella := filepath.Dir(single.Root())
+	ws := data.NewMultiRepoWorkspace("PE-1",
+		[]data.RepoRef{{Name: "medusa", Path: "/src/medusa"}, {Name: "offer", Path: "/src/offer"}},
+		[]data.WorktreeRef{
+			{Branch: "PE-1", Base: "main", Root: filepath.Join(umbrella, "PE-1", "medusa")},
+			{Branch: "PE-1", Base: "main", Root: filepath.Join(umbrella, "PE-1", "offer")},
+		})
+	a.allWorkspaces = []*data.Workspace{ws}
+	a.activeWorkspace = ws
+	a.width, a.height = 120, 40
+	return a, ws
+}
+
+// Breaks caught: a multi-repo command running straight in the umbrella root
+// (not a git repo) instead of asking which repo, the repo picker's result not
+// routed through App.Update, or the picked repo not becoming cwd, tab name
+// and env.
+func TestShouldRunMultiRepoCommandInPickedRepo(t *testing.T) {
+	tests := []struct {
+		name            string
+		repoIndex       int
+		expected_output messages.LaunchScript
+	}{
+		{name: "repo", repoIndex: 1, expected_output: messages.LaunchScript{DisplayName: "pipeline · offer", Dir: "offer"}},
+		{name: "workspace root", repoIndex: 2, expected_output: messages.LaunchScript{DisplayName: "pipeline"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, ws := newMultiRepoCommandTestApp(t, config.UserCommand{Name: "pipeline", Command: "glab ci view"})
+			a.handlePrefixCommand(prefixKey('c'))
+			if _, cmd := a.Update(common.DialogResult{ID: DialogRunCommand, Confirmed: true, Index: 0}); cmd != nil {
+				t.Fatalf("multi-repo pick should open the repo picker, not launch")
+			}
+			if view := a.dialog.View(); !strings.Contains(view, "offer  —  PE-1") || !strings.Contains(view, workspaceRootOption) {
+				t.Fatalf("repo picker should list repos with branch and the workspace root, got:\n%s", view)
+			}
+
+			_, cmd := a.Update(common.DialogResult{ID: DialogRunCommandRepo, Confirmed: true, Index: tt.repoIndex})
+			launch := launchFrom(t, cmd)
+
+			wantDir, wantName := "", ""
+			if tt.expected_output.Dir != "" {
+				wantDir, wantName = filepath.Join(ws.Root(), tt.expected_output.Dir), tt.expected_output.Dir
+			}
+			if launch.Dir != wantDir || launch.DisplayName != tt.expected_output.DisplayName || launch.Command != "glab ci view" {
+				t.Fatalf("launch dir=%q name=%q cmd=%q, want dir=%q name=%q", launch.Dir, launch.DisplayName, launch.Command, wantDir, tt.expected_output.DisplayName)
+			}
+			if launch.Env["MEDUSA_REPO_PATH"] != wantDir || launch.Env["MEDUSA_REPO_NAME"] != wantName || launch.Env["ROOT_WORKSPACE_PATH"] == "" {
+				t.Fatalf("env = %v, want repo path %q name %q plus run-script vars", launch.Env, wantDir, wantName)
+			}
+		})
+	}
+}
+
+// Breaks caught: a command's own key in a multi-repo workspace bypassing the
+// repo picker.
+func TestShouldAskForRepoWhenMultiRepoCommandStartsFromItsKey(t *testing.T) {
+	a, _ := newMultiRepoCommandTestApp(t, config.UserCommand{Name: "pipeline", Command: "glab ci view", Key: "P"})
+
+	handled, cmd := a.handlePrefixCommand(prefixKey('P'))
+
+	if !handled || cmd != nil || a.dialog == nil || !a.dialog.Visible() || !strings.Contains(a.dialog.View(), "Run pipeline in") {
+		t.Fatalf("handled=%v cmd=%v; want the repo picker open", handled, cmd != nil)
 	}
 }

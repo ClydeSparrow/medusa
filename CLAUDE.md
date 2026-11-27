@@ -509,8 +509,9 @@ the user's own tools. `Ctrl-a c` opens a picker (a `common.Dialog` select,
 — and a command's own `key` starts it directly as `Ctrl-a <key>`. Keys live
 behind the prefix because the center pane forwards every bare key to the agent.
 A command runs through the run-script path (`messages.LaunchScript` →
-`center.createScriptTab`) in the workspace root with the run scripts' env
-(`ScriptRunner.CommandEnv`), in a focused tab marked `UserCommand`, which
+`center.createScriptTab`) with the run scripts' env
+(`ScriptRunner.CommandEnv`) plus `MEDUSA_REPO_PATH` / `MEDUSA_REPO_NAME`, in a
+focused tab marked `UserCommand`, which
 `CloseScriptTabs` skips so `Ctrl-a r` never kills it. Unless `keep_open`, the
 tab closes when the command exits: on `PTYStopped` a `CloseOnExit` tab probes
 its tmux session and closes if the session is gone (`model_close_on_exit.go`),
@@ -518,6 +519,20 @@ instead of the restart/reattach path that leaves run-script tabs up. Entries
 missing a name or command are skipped. An entry reusing an earlier entry's key,
 or bound to a built-in prefix key (`reservedPrefixKeys`), stays in the picker
 and loses only its key. Both cases raise one warning toast at startup.
+
+**Multi-repo workspaces ask for a repo.** Their root is the umbrella dir, not a
+git repo, so `glab` and `git` fail there. After a command is chosen (picker or
+its own key) a second select, `DialogRunCommandRepo`
+(`app_user_commands_repo.go`), lists each repo as `name — branch` plus a last
+"workspace root". The pick is held as workspace ID + worktree root
+(`commandPickerState`) and re-resolved when the result arrives. A picked repo
+becomes the cwd and the tab is named `<command> · <repo>`; `MEDUSA_REPO_PATH`
+is its worktree and `MEDUSA_REPO_NAME` its name, both empty for "workspace
+root", which keeps the old behaviour. A single-repo workspace skips the picker
+and gets its one repo in both vars. The cwd is `LaunchScript.Dir`, applied by
+`scriptFullCmd` as a leading `cd '<dir>' || exit 1;` inside the command rather
+than tmux's `-c`, so restart and restore, which replay `ScriptFullCmd`, keep
+it. Env values are still exported unquoted, so a path with a space breaks them.
 
 ### MR & CI status
 
