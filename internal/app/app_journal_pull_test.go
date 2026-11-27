@@ -52,10 +52,16 @@ func pullTestMultiRepoWS(name, group, parent string, repos ...string) *data.Work
 	return ws
 }
 
-// appendPullEntry adds one entry with an explicit timestamp.
+// appendPullEntry adds one injectable entry with an explicit timestamp.
 func appendPullEntry(t *testing.T, store *journal.Store, group string, ts time.Time, text string) {
 	t.Helper()
-	if err := store.Append(group, journal.Entry{Ts: ts, Kind: journal.KindSystem, Text: text}); err != nil {
+	appendPullEntryOfKind(t, store, group, journal.Entry{Ts: ts, Kind: journal.KindDecision, Text: text})
+}
+
+// appendPullEntryOfKind adds e as given, for tests that need a specific kind.
+func appendPullEntryOfKind(t *testing.T, store *journal.Store, group string, e journal.Entry) {
+	t.Helper()
+	if err := store.Append(group, e); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
 }
@@ -75,7 +81,7 @@ func TestJournalPullerDeliversDelta(t *testing.T) {
 	if !strings.HasPrefix(got, "[medusa journal — group ship] new since your last check:\n") {
 		t.Fatalf("context = %q", got)
 	}
-	if !strings.Contains(got, "(system): workspace alpha created") {
+	if !strings.Contains(got, "(decision): workspace alpha created") {
 		t.Errorf("context = %q, want the entry rendered", got)
 	}
 }

@@ -167,12 +167,23 @@ func pathWithin(root, path string) bool {
 // left out, since replaying an agent's entry back to it says nothing it does
 // not already know and spends digest budget a sibling's entry could use.
 //
-// Only agent posts are filtered that way. A system entry is Medusa's own
-// record — "alpha merged — squashed into main" — and the session working in
-// alpha is exactly who needs to read it, so it is delivered like any other.
+// Only agent posts are filtered that way. A merge entry is Medusa's own record
+// — "alpha merged — squashed into main" — and the session working in alpha is
+// exactly who needs to read it, so it is delivered like any other. Every other
+// system entry (created, archived, regrouped, renamed) is left out for every
+// reader: they made up most of the journal and crowded agent posts out of the
+// cap. Both filters run before the cap, so the cap and the elided count see
+// only what could be delivered.
+//
+// A delta whose only new entries are filtered selects nothing, so the cursor
+// stays put. Those entries are filtered again on every later pull and can
+// never come back as a flood.
 func selectJournalEntries(all []journal.Entry, cursor time.Time, mode, self string) ([]journal.Entry, int) {
 	var candidates []journal.Entry
 	for _, e := range all {
+		if e.Kind == journal.KindSystem && !e.IsMerge() {
+			continue
+		}
 		if self != "" && e.Workspace == self && !isProtectedEntry(e) {
 			continue
 		}

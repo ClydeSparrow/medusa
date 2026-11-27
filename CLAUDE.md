@@ -275,9 +275,17 @@ the target's own history — the commit a fresh branch is sitting on — which i
 why matching it is forbidden. Squash and fast-forward merges are invisible to
 that check by construction; they are caught by the second signal, the branch
 losing the upstream it once had (`branch.<name>.remote` outlives the remote
-ref's deletion), optionally confirmed by `glab mr list --state=merged`. GitLab
-squashes by default, so that is the path real MRs take. A workspace on the base
-branch or on the repo's own checkout is never polled.
+ref's deletion), confirmed by `glab mr list --merged` when glab is installed.
+GitLab squashes by default, so that is the path real MRs take. A workspace on
+the base branch or on the repo's own checkout is never polled.
+
+**A failed glab call withholds the verdict; only a missing glab lets the
+heuristic stand alone.** The heuristic is wrong for a branch whose upstream name
+differs from its local name (it looks for `<remote>/<local name>`), and until
+the flag was fixed glab always failed (`--state` does not exist), so every
+"merge" since August was that unconfirmed fallback. The flags are built in
+`glabMRListArgs` and checked against `glab mr list --help` by a test, because
+the stubbed runner cannot see a wrong flag.
 
 Detection is async and slow — a pass runs every 3 minutes and shells out per
 workspace — so `messages.WorkspaceMergedDetected` carries a
@@ -295,7 +303,14 @@ which sends a `journal_pull` request over the hooks socket
 back to Claude Code as `additionalContext`. Per-session cursors live at
 `~/.medusa/journal/cursors.json`, so a mid-conversation prompt gets only the
 delta since its last pull while a fresh SessionStart gets a 15-entry digest
-regardless of the cursor.
+regardless of the cursor. The hook injects every kind **except `system`
+entries other than merges**: created / archived / regrouped / renamed made up
+three quarters of the journal and crowded agent posts out of the cap, so they
+stay in the file and the `N` overlay only. A merge entry is recognised by
+`journal.Entry.IsMerge`, which matches the text `journal.MergeEntry` writes, so
+entries written before that helper existed classify the same way. The filter
+runs before the cap and the elided count; a delta of only filtered entries
+injects nothing and leaves the cursor where it was.
 
 **Every reply is bounded by that same 15.** A session with *no* cursor — a new
 id, or one the cap evicted — is answered with a digest whatever mode it asked
