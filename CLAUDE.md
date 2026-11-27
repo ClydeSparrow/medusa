@@ -515,8 +515,9 @@ A command runs through the run-script path (`messages.LaunchScript` →
 tab closes when the command exits: on `PTYStopped` a `CloseOnExit` tab probes
 its tmux session and closes if the session is gone (`model_close_on_exit.go`),
 instead of the restart/reattach path that leaves run-script tabs up. Entries
-missing a name or command, reusing a key, or bound to a built-in prefix key
-(`reservedPrefixKeys`) are skipped with one warning toast at startup.
+missing a name or command are skipped. An entry reusing an earlier entry's key,
+or bound to a built-in prefix key (`reservedPrefixKeys`), stays in the picker
+and loses only its key. Both cases raise one warning toast at startup.
 
 ### Configuration
 

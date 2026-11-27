@@ -40,15 +40,15 @@ func reservedPrefixKeys(km KeyMap) map[string]bool {
 	return reserved
 }
 
-// usableUserCommands drops the commands whose key is a built-in prefix key,
-// returning a warning for each.
+// usableUserCommands drops the key of every command bound to a built-in prefix
+// key, returning a warning for each. The command stays in the picker.
 func usableUserCommands(commands []config.UserCommand, reserved map[string]bool) ([]config.UserCommand, []string) {
-	var usable []config.UserCommand
+	usable := make([]config.UserCommand, 0, len(commands))
 	var warnings []string
 	for _, uc := range commands {
-		if reserved[uc.Key] {
-			warnings = append(warnings, fmt.Sprintf("command %q skipped: key %q is already Ctrl-a %s", uc.Name, uc.Key, uc.Key))
-			continue
+		if uc.Key != "" && reserved[uc.Key] {
+			warnings = append(warnings, fmt.Sprintf("command %q has no key: Ctrl-a %s is built in; run it from the Ctrl-a c picker", uc.Name, uc.Key))
+			uc.Key = ""
 		}
 		usable = append(usable, uc)
 	}
