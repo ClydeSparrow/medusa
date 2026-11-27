@@ -180,3 +180,28 @@ func TestBuildAgentCommandChromeFlagAbsentForOtherAssistants(t *testing.T) {
 		}
 	}
 }
+
+// Breaks if a first launch stops submitting its prompt (or puts it where a
+// variadic flag can swallow it), or a resumed session runs it a second time.
+func TestShouldPassFirstPromptOnlyToFreshSession(t *testing.T) {
+	prompt := "/cargo-ai-utils:implement https://jira.example/browse/PE-1"
+	tests := []struct {
+		name           string
+		resume         bool
+		expectedOutput bool
+	}{
+		{name: "first launch", resume: false, expectedOutput: true},
+		{name: "resume after restart or restore", resume: true, expectedOutput: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", "", AgentOptions{
+				ClaudeSessionID: "sess-1", Resume: tc.resume, FirstPrompt: prompt,
+			})
+			hasPrompt := strings.HasSuffix(got, " -- '"+prompt+"'")
+			if hasPrompt != tc.expectedOutput || strings.Contains(got, "PE-1") != tc.expectedOutput {
+				t.Fatalf("prompt present=%v, want %v\ngot: %s", hasPrompt, tc.expectedOutput, got)
+			}
+		})
+	}
+}

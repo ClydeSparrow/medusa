@@ -80,6 +80,8 @@ func (a *App) routeSystemMsg(msg tea.Msg, cmds *[]tea.Cmd) bool {
 		a.handleChecksLoaded(msg)
 	case repoScanResult:
 		a.handleRepoScanResult(msg)
+	case messages.ShowTicketLaunch:
+		*cmds = append(*cmds, a.handleShowTicketLaunch())
 	case checksTraceLoaded:
 		*cmds = append(*cmds, a.handleChecksTraceLoaded(msg))
 	case messages.WorkspaceMergedDetected:

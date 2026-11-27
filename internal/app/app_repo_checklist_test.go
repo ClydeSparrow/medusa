@@ -17,9 +17,10 @@ func newLaunchTestApp(t *testing.T, launch *config.TicketLaunch) *App {
 			Paths:        &config.Paths{ConfigPath: filepath.Join(tmp, "config.json"), ProfilesRoot: filepath.Join(tmp, "profiles")},
 			TicketLaunch: launch,
 		},
-		keymap:  DefaultKeyMap(),
-		toast:   common.NewToastModel(),
-		recents: data.NewRecentsStore(filepath.Join(tmp, "recents.json")),
+		keymap:      DefaultKeyMap(),
+		toast:       common.NewToastModel(),
+		helpOverlay: common.NewHelpOverlay(),
+		recents:     data.NewRecentsStore(filepath.Join(tmp, "recents.json")),
 	}
 }
 

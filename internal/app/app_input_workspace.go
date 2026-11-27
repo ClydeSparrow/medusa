@@ -291,8 +291,9 @@ func (a *App) handleWorkspaceCreated(msg messages.WorkspaceCreated) []tea.Cmd {
 		}
 		a.journalSystemEvent(msg.Workspace.Group, msg.Workspace, "workspace "+msg.Workspace.Name+" created")
 		cmds = append(cmds, a.runSetupAsync(msg.Workspace))
-		// Mark for auto-launch after workspaces reload
-		if a.config.UI.AutoStartAgent {
+		// Mark for auto-launch after workspaces reload; a ticket launch
+		// starts its agent whatever the auto-start setting says.
+		if a.config.UI.AutoStartAgent || a.hasPendingFirstPrompt(msg.Workspace.Name) {
 			a.pendingAutoLaunch = msg.Workspace.Root()
 		}
 	}
@@ -340,6 +341,10 @@ func (a *App) launchScriptCmds(ws *data.Workspace, cmds []process.RunCommand, en
 // handleWorkspaceCreateFailed handles the WorkspaceCreateFailed message.
 func (a *App) handleWorkspaceCreateFailed(msg messages.WorkspaceCreateFailed) tea.Cmd {
 	a.creationOverlay = nil
+	// The failure does not always name the workspace, so drop every parked
+	// first prompt: one left behind would fire on a later workspace of the
+	// same name.
+	a.launch.prompts = nil
 	if msg.Workspace != nil {
 		if cmd := a.dashboard.SetWorkspaceCreating(msg.Workspace, false); cmd != nil {
 			return cmd

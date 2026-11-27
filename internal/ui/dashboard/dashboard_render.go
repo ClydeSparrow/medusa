@@ -275,7 +275,7 @@ func (m *Model) helpLines(contentWidth int) []string {
 			}
 		}
 	}
-	items = append(items, m.helpItem("R", "refresh"))
+	items = append(items, m.helpItem("t", "ticket"), m.helpItem("R", "refresh"))
 	focusKey := "C-Spc h/j/k"
 	if m.canFocusRight {
 		focusKey = "C-Spc h/j/k/l"

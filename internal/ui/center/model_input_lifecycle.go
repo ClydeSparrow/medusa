@@ -17,7 +17,7 @@ import (
 
 // updateLaunchAgent handles messages.LaunchAgent.
 func (m *Model) updateLaunchAgent(msg messages.LaunchAgent) (*Model, tea.Cmd) {
-	return m, m.createAgentTab(msg.Assistant, msg.Workspace, msg.Isolated, msg.AllowUnsandboxedCommands, msg.PermissionMode, msg.Fullscreen, msg.Chrome)
+	return m, m.createAgentTab(msg)
 }
 
 // updateLaunchScript handles messages.LaunchScript.

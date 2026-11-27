@@ -147,6 +147,8 @@ func (m *Model) Update(msg tea.Msg) (*Model, tea.Cmd) {
 			return m, m.handleBuildRetro()
 		case key.Matches(msg, key.NewBinding(key.WithKeys("+"))):
 			return m, m.handleDuplicate()
+		case key.Matches(msg, key.NewBinding(key.WithKeys("t"))):
+			return m, func() tea.Msg { return messages.ShowTicketLaunch{} }
 		case key.Matches(msg, key.NewBinding(key.WithKeys("space", "l", "h"))):
 			if cmd := m.handleToggleCollapse(); cmd != nil {
 				return m, cmd

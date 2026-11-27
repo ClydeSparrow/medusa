@@ -10,11 +10,16 @@ import (
 	"github.com/Skowt/medusa/internal/logging"
 	"github.com/Skowt/medusa/internal/repoindex"
 	"github.com/Skowt/medusa/internal/ui/repolist"
+	"github.com/Skowt/medusa/internal/ui/ticketlaunch"
 )
 
-// launchState holds the repo checklist overlay.
+// launchState holds the repo checklist overlay and the ticket dialog.
 type launchState struct {
 	repoOverlay *repolist.Overlay
+	ticket      *ticketlaunch.Dialog
+	// prompts holds a ticket launch's first prompt by workspace name until
+	// that workspace's first agent tab launches; takeFirstPrompt removes it.
+	prompts map[string]string
 }
 
 // repoScanResult is the checklist data, built off the UI thread.
@@ -91,6 +96,9 @@ func (a *App) handleRepoScanResult(msg repoScanResult) {
 	if a.launch.repoOverlay.Visible() {
 		a.launch.repoOverlay.SetPresets(msg.presets)
 		a.launch.repoOverlay.SetRepos(msg.repos)
+	}
+	if a.launch.ticket.Visible() {
+		a.launch.ticket.SetRepos(msg.repos, msg.presets)
 	}
 }
 
