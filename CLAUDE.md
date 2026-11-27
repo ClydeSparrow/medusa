@@ -536,11 +536,9 @@ it. Env values are still exported unquoted, so a path with a space breaks them.
 
 ### MR & CI status
 
-Each workspace row shows its open MR and pipeline after the name — `!1834 ✓`,
-`✗` failed, `●` running, `?` unknown, no mark when the MR has no pipeline yet,
-`+N` for a multi-repo workspace's other MRs — and `Ctrl-a C` opens a checks
-overlay for the active workspace (`internal/ui/checks`, routed last in
-`routeOverlayInput`).
+Dashboard rows carry **no MR/CI mark** — the sidebar is too crowded for one.
+MR/CI information lives in the checks overlay: `Ctrl-a C` opens it for the
+active workspace (`internal/ui/checks`, routed last in `routeOverlayInput`).
 
 **Data source is the glab CLI**, run in each repo's worktree
 (`internal/git/glab_checks_fetch.go`): `mr list --source-branch=<b>` (the open
@@ -558,15 +556,14 @@ does not exist yet; that reads as no pipeline, not as a failure.
 after start, then every `mergePollInterval`, with the same candidate rules
 (`pollableBranch`) plus one per repo: a branch with no upstream is skipped. A
 pass runs in a `tea.Cmd`, at most one at a time, and returns results keyed by
-`data.WorkspaceID`, re-resolved on arrival; the badge map is replaced whole, so
-a closed MR loses its badge. Without glab on `$PATH` there is no pass and no
-badge. A multi-repo row shows its worst repo (`git.WorstChecks`; failed >
-unknown > running > no pipeline > passed).
+`data.WorkspaceID`, re-resolved on arrival, into `mrChecksState.cache` with the
+arrival time in `polledAt`. The cache is replaced whole, so a closed MR drops
+out; a checks-overlay load overwrites its one workspace's entry. Without glab on
+`$PATH` there is no pass and the cache stays empty.
 
 **A failed glab call shows `?`, never an older green.** Any error in the MR,
-pipeline or thread lookup makes that repo `CheckUnknown`, which outranks green
-in the worst-state order, and an unrecognised pipeline status maps to unknown
-too. No MR shows nothing.
+pipeline or thread lookup makes that repo `CheckUnknown`, and an unrecognised
+pipeline status maps to unknown too.
 
 **Sending to the agent.** `s` sends the selected failed job's log (or the only
 failed one): the last 200 lines, stripped of ANSI, carriage-return overwrites,

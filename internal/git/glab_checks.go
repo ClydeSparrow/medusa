@@ -6,12 +6,11 @@ import (
 	"strings"
 )
 
-// CheckState is the summary of one merge request's CI. The order matters:
-// a larger value is worse, so a multi-repo workspace shows the maximum.
+// CheckState is the summary of one merge request's CI.
 type CheckState int
 
 const (
-	// CheckNoMR means the branch has no open merge request; nothing is shown.
+	// CheckNoMR means the branch has no open merge request.
 	CheckNoMR CheckState = iota
 	CheckPassed
 	// CheckNoPipeline means an open MR whose pipeline does not exist yet.
@@ -201,19 +200,4 @@ type RepoChecks struct {
 	Threads  []Discussion
 	State    CheckState
 	Err      error
-}
-
-// WorstChecks returns the repo with the worst state and how many repos have
-// an MR or a failed lookup. ok is false when there is nothing to show.
-func WorstChecks(repos []RepoChecks) (worst RepoChecks, count int, ok bool) {
-	for _, r := range repos {
-		if r.State == CheckNoMR {
-			continue
-		}
-		count++
-		if !ok || r.State > worst.State {
-			worst, ok = r, true
-		}
-	}
-	return worst, count, ok
 }

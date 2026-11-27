@@ -11,7 +11,6 @@ import (
 	"github.com/Skowt/medusa/internal/logging"
 	"github.com/Skowt/medusa/internal/ui/checks"
 	"github.com/Skowt/medusa/internal/ui/common"
-	"github.com/Skowt/medusa/internal/ui/dashboard"
 )
 
 // mrStatusFirstDelay is how soon after startup the first MR/CI pass runs; the
@@ -24,6 +23,10 @@ type mrChecksState struct {
 	overlay      *checks.Overlay
 	pending      pendingPaste
 	paster       agentPaster // nil means the center pane
+	// cache is the last pass's result per workspace; polledAt is when it
+	// arrived (zero before the first pass).
+	cache    map[data.WorkspaceID][]git.RepoChecks
+	polledAt time.Time
 }
 
 // mrStatusTick triggers an MR/CI pass. Like mergePollTick it stays in app.
@@ -117,33 +120,16 @@ func fetchRepoChecks(repos []mrRepo, withThreads bool) []git.RepoChecks {
 	return checks
 }
 
-// handleMRStatusResult re-resolves every workspace by ID and replaces the
-// dashboard's badges, so a workspace whose MR closed loses its badge.
+// handleMRStatusResult replaces the cache whole, keeping only workspaces that
+// still exist, so a workspace whose MR closed drops out of the monitor.
 func (a *App) handleMRStatusResult(msg mrStatusResult) {
 	a.mrChecks.pollInFlight = false
-	badges := map[string]dashboard.MRBadge{}
+	cache := make(map[data.WorkspaceID][]git.RepoChecks, len(msg.checks))
 	for id, repos := range msg.checks {
-		if a.findWorkspaceByID(string(id)) == nil {
-			continue
-		}
-		if badge, ok := mrBadge(repos); ok {
-			badges[string(id)] = badge
+		if a.findWorkspaceByID(string(id)) != nil {
+			cache[id] = repos
 		}
 	}
-	if a.dashboard != nil {
-		a.dashboard.SetMRBadges(badges)
-	}
-}
-
-// mrBadge summarises a workspace's repos as its worst state.
-func mrBadge(repos []git.RepoChecks) (dashboard.MRBadge, bool) {
-	worst, count, ok := git.WorstChecks(repos)
-	if !ok {
-		return dashboard.MRBadge{}, false
-	}
-	badge := dashboard.MRBadge{State: worst.State, More: count - 1}
-	if worst.MR != nil {
-		badge.IID = worst.MR.IID
-	}
-	return badge, true
+	a.mrChecks.cache = cache
+	a.mrChecks.polledAt = time.Now()
 }
