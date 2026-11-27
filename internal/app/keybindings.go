@@ -21,6 +21,7 @@ type KeyMap struct {
 	NewAgentTab    key.Binding
 	NewTerminalTab key.Binding
 	RunScript      key.Binding
+	RunCommand     key.Binding
 	Help           key.Binding
 	Monitor        key.Binding
 	GlobalPerms    key.Binding
@@ -103,6 +104,10 @@ func DefaultKeyMap() KeyMap {
 		RunScript: key.NewBinding(
 			key.WithKeys("r"),
 			key.WithHelp("r", "run script"),
+		),
+		RunCommand: key.NewBinding(
+			key.WithKeys("c"),
+			key.WithHelp("c", "run command"),
 		),
 		Help: key.NewBinding(
 			key.WithKeys("?"),

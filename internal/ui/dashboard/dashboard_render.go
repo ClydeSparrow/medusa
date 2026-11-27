@@ -257,7 +257,7 @@ func (m *Model) helpLines(contentWidth int) []string {
 			items = append(items, m.helpItem("g", "group"))
 			items = append(items, m.helpItem("+", "duplicate"))
 			if ws != nil && !ws.Archived() && !ws.IsOrphaned() {
-				items = append(items, m.helpItem("J/K", "move"))
+				items = append(items, m.helpItem("J/K", "move"), m.helpItem("C-Spc c", "command"))
 			}
 		}
 		if m.rows[m.cursor].Type == RowSectionHeader && m.rows[m.cursor].IsUserGroup {

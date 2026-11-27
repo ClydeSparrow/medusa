@@ -22,7 +22,7 @@ func (m *Model) updateLaunchAgent(msg messages.LaunchAgent) (*Model, tea.Cmd) {
 
 // updateLaunchScript handles messages.LaunchScript.
 func (m *Model) updateLaunchScript(msg messages.LaunchScript) (*Model, tea.Cmd) {
-	return m, m.createScriptTab(msg.Command, msg.DisplayName, msg.Env, msg.Workspace)
+	return m, m.createScriptTab(msg)
 }
 
 // updateOpenFileInVim handles messages.OpenFileInVim.
@@ -109,6 +109,9 @@ func (m *Model) updatePtyTabReattachFailed(msg ptyTabReattachFailed) (*Model, te
 	if tab == nil {
 		return m, nil
 	}
+	if msg.Stopped && tab.CloseOnExit {
+		return m, m.closeExitedCommandTab(msg.WorkspaceID, msg.TabID)
+	}
 	tab.mu.Lock()
 	tab.Running = false
 	if msg.Stopped {
@@ -145,6 +148,9 @@ func (m *Model) updateTabSessionStatus(msg messages.TabSessionStatus) (*Model, t
 	tab := m.getTabBySession(msg.WorkspaceID, msg.SessionName)
 	if tab == nil {
 		return m, nil
+	}
+	if tab.CloseOnExit {
+		return m, m.closeExitedCommandTab(msg.WorkspaceID, tab.ID)
 	}
 	m.stopPTYReader(tab)
 	tab.mu.Lock()
