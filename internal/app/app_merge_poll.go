@@ -159,12 +159,7 @@ func (a *App) journalMerge(ws *data.Workspace, reason string) {
 	if a.journal == nil || ws.Group == "" {
 		return
 	}
-	entry := journal.Entry{
-		Workspace: ws.Name,
-		Ticket:    journal.TicketFrom(ws.Branch()),
-		Kind:      journal.KindSystem,
-		Text:      fmt.Sprintf("%s merged — %s", ws.Name, reason),
-	}
+	entry := journal.MergeEntry(ws.Name, journal.TicketFrom(ws.Branch()), reason)
 	if err := a.journal.Append(ws.Group, entry); err != nil {
 		logging.Warn("Failed to journal merge of %s in group %s: %v", ws.Name, ws.Group, err)
 	}

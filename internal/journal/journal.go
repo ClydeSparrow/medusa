@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -46,6 +47,27 @@ type Entry struct {
 	Kind      Kind      `json:"kind"`
 	Text      string    `json:"text"`
 	Files     []string  `json:"files,omitempty"`
+}
+
+// mergedSeparator joins the workspace name and the reason in a merge entry's
+// text. IsMerge matches on it because entries written before MergeEntry
+// existed carry no other marker.
+const mergedSeparator = " merged — "
+
+// MergeEntry builds the system entry Medusa writes when it detects that a
+// workspace's branch was merged.
+func MergeEntry(workspace, ticket, reason string) Entry {
+	return Entry{
+		Workspace: workspace,
+		Ticket:    ticket,
+		Kind:      KindSystem,
+		Text:      workspace + mergedSeparator + reason,
+	}
+}
+
+// IsMerge reports whether e is an entry MergeEntry built.
+func (e Entry) IsMerge() bool {
+	return e.Kind == KindSystem && e.Workspace != "" && strings.HasPrefix(e.Text, e.Workspace+mergedSeparator)
 }
 
 // maxEntries triggers a rewrite when a journal file grows past it at Append
