@@ -61,6 +61,9 @@ func (a *App) handleDialogResult(result common.DialogResult) tea.Cmd {
 	if result.ID == DialogRunCommand {
 		return a.handleRunCommandResult(result.Index)
 	}
+	if result.ID == DialogRunCommandRepo {
+		return a.handleRunCommandRepoResult(result.Index)
+	}
 
 	// Delegate to group dialog handler (handles confirmed group dialogs)
 	if cmd, handled := a.handleGroupDialogResult(result.ID, result.Confirmed, result.Value, workspace, defaultName); handled {

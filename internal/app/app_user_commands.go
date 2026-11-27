@@ -8,7 +8,6 @@ import (
 
 	"github.com/Skowt/medusa/internal/config"
 	"github.com/Skowt/medusa/internal/data"
-	"github.com/Skowt/medusa/internal/messages"
 	"github.com/Skowt/medusa/internal/ui/common"
 )
 
@@ -118,7 +117,7 @@ func (a *App) openCommandPicker() tea.Cmd {
 		options[i] = uc.Name + "  —  " + uc.Command
 		hints[i] = commandHint(uc)
 	}
-	a.commandPickerWorkspaceID = string(ws.ID())
+	a.commandPicker = commandPickerState{workspaceID: string(ws.ID())}
 	a.dialog = common.NewSelectDialog(DialogRunCommand, "Run Command", "Opens in a new tab of "+ws.Name, options).
 		SetVerticalLayout(true).
 		SetOptionHints(hints)
@@ -142,8 +141,8 @@ func commandHint(uc config.UserCommand) string {
 // handleRunCommandResult runs the chosen command in the workspace the picker
 // was opened for.
 func (a *App) handleRunCommandResult(index int) tea.Cmd {
-	wsID := a.commandPickerWorkspaceID
-	a.commandPickerWorkspaceID = ""
+	wsID := a.commandPicker.workspaceID
+	a.commandPicker = commandPickerState{}
 	if index < 0 || index >= len(a.userCommands) {
 		return nil
 	}
@@ -151,7 +150,7 @@ func (a *App) handleRunCommandResult(index int) tea.Cmd {
 	if ws == nil {
 		return a.toast.ShowWarning("The workspace was removed before the command could start")
 	}
-	return a.launchUserCommand(ws, a.userCommands[index])
+	return a.chooseCommandRepo(ws, a.userCommands[index])
 }
 
 // runUserCommandKey starts a command from its own prefix key.
@@ -160,19 +159,5 @@ func (a *App) runUserCommandKey(uc config.UserCommand) tea.Cmd {
 	if ws == nil {
 		return refusal
 	}
-	return a.launchUserCommand(ws, uc)
-}
-
-// launchUserCommand opens uc in a new tab of ws through the run-script path,
-// with the env run scripts get.
-func (a *App) launchUserCommand(ws *data.Workspace, uc config.UserCommand) tea.Cmd {
-	launch := messages.LaunchScript{
-		Workspace:   ws,
-		Command:     uc.Command,
-		DisplayName: uc.Name,
-		Env:         a.scripts.CommandEnv(ws),
-		UserCommand: true,
-		CloseOnExit: !uc.KeepOpen,
-	}
-	return func() tea.Msg { return launch }
+	return a.chooseCommandRepo(ws, uc)
 }

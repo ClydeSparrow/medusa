@@ -11,6 +11,7 @@ import (
 	"github.com/Skowt/medusa/internal/git"
 	"github.com/Skowt/medusa/internal/logging"
 	"github.com/Skowt/medusa/internal/messages"
+	"github.com/Skowt/medusa/internal/shellutil"
 	"github.com/Skowt/medusa/internal/tmux"
 	"github.com/Skowt/medusa/internal/ui/common"
 	"github.com/Skowt/medusa/internal/ui/diff"
@@ -73,7 +74,7 @@ func (m *Model) createVimTab(filePath string, ws *data.Workspace) tea.Cmd {
 
 // createScriptTab creates a new tab that runs a shell command with environment variables
 func (m *Model) createScriptTab(launch messages.LaunchScript) tea.Cmd {
-	ws, command, displayName, env := launch.Workspace, launch.Command, launch.DisplayName, launch.Env
+	ws, displayName := launch.Workspace, launch.DisplayName
 	if ws == nil {
 		return func() tea.Msg {
 			return messages.Error{Err: fmt.Errorf("no workspace selected"), Context: "creating script tab"}
@@ -88,14 +89,7 @@ func (m *Model) createScriptTab(launch messages.LaunchScript) tea.Cmd {
 	// multiple script tabs are created in the same update cycle.
 	sessionName := fmt.Sprintf("medusa-%s-%s", ws.Name, string(tabID))
 
-	// Build env export prefix so variables propagate inside the tmux session.
-	// Values are not quoted here because the entire command will be single-quoted
-	// by tmux's shellutil.Quote — adding inner quotes would break escaping.
-	var envPrefix strings.Builder
-	for k, v := range env {
-		fmt.Fprintf(&envPrefix, "export %s=%s; ", k, v)
-	}
-	fullCmd := envPrefix.String() + command
+	fullCmd := scriptFullCmd(launch)
 
 	return func() tea.Msg {
 		logging.Info("Creating script tab: fullCmd=%s session=%s workspace=%s", fullCmd, sessionName, ws.Name)
@@ -168,4 +162,21 @@ func (m *Model) createDiffTab(change *git.Change, mode git.DiffMode, ws *data.Wo
 		dv.Init(),
 		func() tea.Msg { return messages.TabCreated{Index: idx, Name: displayName} },
 	)
+}
+
+// scriptFullCmd is the shell command a script tab runs: env exports, then the
+// command, led by a cd when the launch names a directory. The cd rides inside
+// the command rather than tmux's -c so that restart and restore, which replay
+// ScriptFullCmd, keep the directory.
+func scriptFullCmd(launch messages.LaunchScript) string {
+	// Env values are not quoted: the whole command is single-quoted by
+	// shellutil.Quote later, and existing run scripts rely on that shape.
+	var b strings.Builder
+	if launch.Dir != "" {
+		fmt.Fprintf(&b, "cd %s || exit 1; ", shellutil.Quote(launch.Dir))
+	}
+	for k, v := range launch.Env {
+		fmt.Fprintf(&b, "export %s=%s; ", k, v)
+	}
+	return b.String() + launch.Command
 }
