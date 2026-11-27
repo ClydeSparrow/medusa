@@ -44,7 +44,8 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case DialogAddRepos, DialogAddReposToWorkspace, DialogCreateWorkspace, DialogDeleteWorkspace, DialogCustomizeTab, DialogQuit, DialogCleanupTmux, DialogSetProfile, DialogRenameWorkspace, DialogRenameProfile, DialogCreateProfile, DialogDeleteProfile, DialogCommit,
 			DialogSelectBranchMode, DialogCustomBranch, DialogSelectRecentRepos, DialogCloseTab, DialogSetProfileForCreate, DialogQuickDuplicate,
 			DialogArchiveWorkspace, DialogArchivedWorkspace, DialogSetNote,
-			DialogSetWorkspaceGroup, DialogSetGroupForCreate, DialogRenameGroup, DialogDeleteGroup:
+			DialogSetWorkspaceGroup, DialogSetGroupForCreate, DialogRenameGroup, DialogDeleteGroup,
+			DialogRunCommand:
 			return a, a.safeCmd(a.handleDialogResult(result))
 		case DialogJournalPost:
 			return a, a.safeCmd(a.handleJournalPostResult(result))

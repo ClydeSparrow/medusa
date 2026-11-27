@@ -64,7 +64,9 @@ func TestShouldExplainConfigWhenPickerKeyHasNoCommands(t *testing.T) {
 }
 
 // Breaks if a picked command runs outside the workspace it was picked for, or
-// without the env run scripts get, or ignores keep_open.
+// without the env run scripts get, or ignores keep_open — or if App.Update
+// stops routing the picker's DialogResult to handleDialogResult, which once
+// dropped every pick on the floor.
 func TestShouldLaunchPickedCommandInWorkspaceRootWithRunScriptEnv(t *testing.T) {
 	a, ws := newCommandTestApp(t,
 		config.UserCommand{Name: "lazygit", Command: "lazygit"},
@@ -74,7 +76,8 @@ func TestShouldLaunchPickedCommandInWorkspaceRootWithRunScriptEnv(t *testing.T) 
 		t.Fatalf("picker key should open the picker")
 	}
 
-	launch := launchFrom(t, a.handleDialogResult(common.DialogResult{ID: DialogRunCommand, Confirmed: true, Index: 1}))
+	_, cmd := a.Update(common.DialogResult{ID: DialogRunCommand, Confirmed: true, Index: 1})
+	launch := launchFrom(t, cmd)
 
 	if launch.Workspace.Root() != ws.Root() || launch.Command != "make test-race" {
 		t.Fatalf("launch = %+v, want make test-race in %s", launch, ws.Root())
