@@ -25,7 +25,8 @@ const (
 	RowWorkspace         // workspace entry
 	RowCreate            // "+ New Workspace"
 	RowSpacer
-	RowSectionHeader // section header (user group, archived, orphans)
+	RowSectionHeader    // section header (user group, archived, orphans)
+	RowCreateFromTicket // "+ New from Ticket", only while ticket_launch is configured
 )
 
 // Row represents a single row in the dashboard
@@ -89,6 +90,7 @@ type Model struct {
 	canFocusRight     bool
 	showKeymapHints   bool
 	groupRetroEnabled bool
+	ticketLaunchOn    bool            // ticket_launch is configured: show the "+ New from Ticket" row
 	toolbarHits       []toolbarButton // Clickable toolbar buttons
 	toolbarY          int             // Y position of toolbar in content coordinates
 	toolbarFocused    bool            // Whether toolbar actions are focused

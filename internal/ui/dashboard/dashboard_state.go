@@ -206,6 +206,9 @@ func (m *Model) rebuildRows() {
 	}
 
 	m.rows = append(m.rows, Row{Type: RowCreate})
+	if m.ticketLaunchOn {
+		m.rows = append(m.rows, Row{Type: RowCreateFromTicket})
+	}
 
 	// Archived section (below "+ New Workspace" with a divider)
 	if len(archived) > 0 {

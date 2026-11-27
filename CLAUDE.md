@@ -579,8 +579,9 @@ user's. The same reasoning is why the user picks threads one by one.
 
 ### Ticket launch & repo checklist
 
-`t` on the dashboard opens the ticket dialog (`internal/ui/ticketlaunch`,
-`app_ticket_launch.go`): paste a Jira key or link, tick repos, Enter. It
+`t` on the dashboard, or the "+ New from Ticket" row under "+ New Workspace"
+(`RowCreateFromTicket`, shown only while `ticket_launch` is configured), opens
+the ticket dialog (`internal/ui/ticketlaunch`, `app_ticket_launch.go`): paste a Jira key or link, tick repos, Enter. It
 creates a workspace and branch named after the key (`ExtractKey`,
 `[A-Z][A-Z0-9]+-\d+`) from the latest remote default branch, and starts a
 Claude tab whose first prompt is `<skill> <link>`. It is driven by the

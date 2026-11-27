@@ -33,6 +33,13 @@ func (m *Model) renderRow(row Row, selected bool) string {
 		}
 		return style.Render(" " + common.Icons.Add + " New Workspace ")
 
+	case RowCreateFromTicket:
+		style := m.styles.CreateButton
+		if selected {
+			style = m.styles.SelectedRow
+		}
+		return style.Render(" " + common.Icons.Add + " New from Ticket ")
+
 	case RowSectionHeader:
 		contentWidth := m.width - 3
 		if contentWidth < 1 {
