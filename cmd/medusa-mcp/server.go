@@ -19,6 +19,14 @@ const defaultProtocolVersion = "2025-06-18"
 // surface, not the Medusa release it shipped with.
 const serverVersion = "1.0.0"
 
+// serverInstructions is returned in the handshake. Claude Code puts server
+// instructions in every session's system prompt, while tool descriptions are
+// often deferred until the agent loads them, so this is the one place an agent
+// is reliably told when to reach for either tool.
+const serverInstructions = "This server is the Medusa group journal, shared by the sibling workspaces in your group. " +
+	"Use post to record a decision, a contract change or a heads-up other workspaces must know. " +
+	"Use search before settling a decision a sibling may already have made, or to look up a contract or decision by ticket, symbol or path."
+
 // maxLineInput bounds one request line, and readerBufferSize is how much of it
 // is held at a time. The bound is per line and not cumulative on purpose: a
 // lifetime budget is spent by a long, entirely legitimate session and then
@@ -154,6 +162,7 @@ func initializeResult(params json.RawMessage) map[string]any {
 		"protocolVersion": version,
 		"capabilities":    map[string]any{"tools": map[string]any{}},
 		"serverInfo":      map[string]any{"name": "medusa", "version": serverVersion},
+		"instructions":    serverInstructions,
 	}
 }
 
