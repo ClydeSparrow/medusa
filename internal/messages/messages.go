@@ -377,6 +377,7 @@ type LaunchAgent struct {
 	PermissionMode           string // claude --permission-mode value (acceptEdits, plan, auto, bypassPermissions)
 	Fullscreen               bool   // run Claude's fullscreen renderer (CLAUDE_CODE_NO_FLICKER=1)
 	Chrome                   bool   // Claude in Chrome integration (--chrome / --no-chrome)
+	FirstPrompt              string // submitted at this launch only; never persisted, so no restore re-sends it
 }
 
 // LaunchScript requests running a shell command in a new visible tab

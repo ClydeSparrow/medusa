@@ -93,17 +93,12 @@ func truncateDisplayName(name string) string {
 	return name
 }
 
-// createAgentTab creates a new agent tab with per-tab settings. Fullscreen and
-// Chrome are Claude-only launch options, so they are ignored for other
-// assistants.
-func (m *Model) createAgentTab(assistant string, ws *data.Workspace, isolated, allowUnsandboxed bool, permissionMode string, fullscreen, chrome bool) tea.Cmd {
-	isClaude := appPty.AgentType(assistant) == appPty.AgentClaude
-	fullscreen = fullscreen && isClaude
-	chrome = chrome && isClaude
-	return m.createAgentTabWithSession(assistant, ws, "", "", true, "", isolated, allowUnsandboxed, permissionMode, fullscreen, chrome)
+// createAgentTab creates a new agent tab with per-tab settings.
+func (m *Model) createAgentTab(msg messages.LaunchAgent) tea.Cmd {
+	return m.createAgentTabWithSession(msg.Workspace, launchSpec(msg))
 }
 
-func (m *Model) createAgentTabWithSession(assistant string, ws *data.Workspace, sessionName string, displayName string, activate bool, claudeSessionID string, isolated, allowUnsandboxed bool, permissionMode string, fullscreen, chrome bool) tea.Cmd {
+func (m *Model) createAgentTabWithSession(ws *data.Workspace, spec agentTabSpec) tea.Cmd {
 	if ws == nil {
 		return func() tea.Msg {
 			return messages.Error{Err: fmt.Errorf("no workspace selected"), Context: "creating agent"}
@@ -115,33 +110,16 @@ func (m *Model) createAgentTabWithSession(assistant string, ws *data.Workspace, 
 	termWidth := tm.Width
 	termHeight := tm.Height
 	tabID := generateTabID()
+	assistant := spec.assistant
 
 	return func() tea.Msg {
 		logging.Info("Creating agent tab: assistant=%s workspace=%s", assistant, ws.Name)
 
+		sessionName := spec.sessionName
 		if sessionName == "" {
 			sessionName, _ = tmux.NextUniqueSessionName(ws.Name, tmux.DefaultOptions())
 		}
-
-		// Build agent options for Claude session resumption and per-tab settings.
-		agentOpts := appPty.AgentOptions{
-			Isolated:                 isolated,
-			AllowUnsandboxedCommands: allowUnsandboxed,
-			PermissionMode:           permissionMode,
-			Fullscreen:               fullscreen,
-			Chrome:                   chrome,
-		}
-		if appPty.AgentType(assistant) == appPty.AgentClaude {
-			if claudeSessionID != "" {
-				// Restoring from persisted state — resume existing conversation.
-				agentOpts.ClaudeSessionID = claudeSessionID
-				agentOpts.Resume = true
-			} else {
-				// New tab — generate a fresh session ID.
-				claudeSessionID = appPty.GenerateSessionID()
-				agentOpts.ClaudeSessionID = claudeSessionID
-			}
-		}
+		agentOpts, claudeSessionID := spec.agentOptions()
 
 		tags := tmux.SessionTags{
 			WorkspaceID: string(ws.ID()),
@@ -167,17 +145,17 @@ func (m *Model) createAgentTabWithSession(assistant string, ws *data.Workspace, 
 			Assistant:                assistant,
 			Agent:                    agent,
 			TabID:                    tabID,
-			DisplayName:              displayName,
-			Activate:                 activate,
+			DisplayName:              spec.displayName,
+			Activate:                 spec.activate,
 			Rows:                     termHeight,
 			Cols:                     termWidth,
 			ScrollbackCapture:        scrollback,
 			ClaudeSessionID:          claudeSessionID,
-			Isolated:                 isolated,
-			AllowUnsandboxedCommands: allowUnsandboxed,
-			PermissionMode:           permissionMode,
-			Fullscreen:               fullscreen,
-			Chrome:                   chrome,
+			Isolated:                 spec.isolated,
+			AllowUnsandboxedCommands: spec.allowUnsandboxed,
+			PermissionMode:           spec.permissionMode,
+			Fullscreen:               spec.fullscreen,
+			Chrome:                   spec.chrome,
 		}
 	}
 }

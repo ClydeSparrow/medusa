@@ -176,6 +176,9 @@ func (a *App) handleWorkspaceActivated(msg messages.WorkspaceActivated) []tea.Cm
 		wsID := string(msg.Workspace.ID())
 		// Only agent tabs suppress auto-launch — a script tab created by the
 		// `run` command shouldn't prevent the initial Claude tab from opening.
+		// Taken before the check so a prompt can never outlive this
+		// activation, whether or not a tab launches.
+		firstPrompt := a.takeFirstPrompt(msg.Workspace.Name)
 		if !a.center.HasAgentTabsForWorkspace(wsID) && !workspaceHasLiveAgentTabs(msg.Workspace) {
 			ws := msg.Workspace
 			isolated := a.config.UI.LastIsolated
@@ -192,6 +195,7 @@ func (a *App) handleWorkspaceActivated(msg messages.WorkspaceActivated) []tea.Cm
 					PermissionMode:           permMode,
 					Fullscreen:               fullscreen,
 					Chrome:                   chrome,
+					FirstPrompt:              firstPrompt,
 				}
 			})
 		}

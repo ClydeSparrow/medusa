@@ -296,7 +296,7 @@ func (m *Model) RestoreTabsFromWorkspace(ws *data.Workspace) tea.Cmd {
 			continue
 		}
 		restoreCount++
-		cmds = append(cmds, m.createAgentTabWithSession(tab.Assistant, ws, tab.SessionName, tab.Name, activate, tab.ClaudeSessionID, tab.Isolated, tab.AllowUnsandboxedCommands, tab.PermissionMode, tab.Fullscreen, tab.Chrome))
+		cmds = append(cmds, m.createAgentTabWithSession(ws, restoredSpec(tab, tab.SessionName, activate)))
 	}
 	if restoreCount > 0 {
 		m.restoredWorkspaces[wsID] = struct{}{}
@@ -362,7 +362,7 @@ func (m *Model) AddTabsFromWorkspace(ws *data.Workspace, tabs []data.TabInfo) te
 			}
 			continue
 		}
-		cmds = append(cmds, m.createAgentTabWithSession(tab.Assistant, ws, sessionName, tab.Name, false, tab.ClaudeSessionID, tab.Isolated, tab.AllowUnsandboxedCommands, tab.PermissionMode, tab.Fullscreen, tab.Chrome))
+		cmds = append(cmds, m.createAgentTabWithSession(ws, restoredSpec(tab, sessionName, false)))
 	}
 	return common.SafeBatch(cmds...)
 }

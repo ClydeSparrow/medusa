@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"path/filepath"
 
 	tea "charm.land/bubbletea/v2"
@@ -429,22 +428,7 @@ func (a *App) showNameWorkspaceDialog(repos []data.RepoRef) {
 	a.dialog = common.NewInputDialog(DialogCreateWorkspace, "Name Your Workspace", a.dialogDefaultName)
 	a.dialog.SetMessage("Enter a name for the workspace.")
 	a.dialog.SetInputValidate(func(s string) string {
-		s = validation.SanitizeInput(s)
-		if s == "" {
-			return ""
-		}
-		if err := validation.ValidateWorkspaceName(s); err != nil {
-			return err.Error()
-		}
-		if a.workspaceNameExists(s) {
-			return "workspace with this name already exists"
-		}
-		for _, repo := range a.dialogWorkspace.Repos {
-			if git.BranchExists(repo.Path, s) {
-				return fmt.Sprintf("branch already exists in %s", repo.Name)
-			}
-		}
-		return ""
+		return a.validateNewWorkspaceName(validation.SanitizeInput(s), repos)
 	})
 	a.dialog.SetCheckbox("Copy gitignored files", true)
 	a.dialog.SetSize(a.width, a.height)

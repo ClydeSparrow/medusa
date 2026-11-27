@@ -32,6 +32,10 @@ type AgentOptions struct {
 	// Chrome enables Claude in Chrome via --chrome, and --no-chrome when false.
 	// Like Fullscreen it is always passed explicitly: see chromeFlag.
 	Chrome bool
+	// FirstPrompt is passed as claude's positional prompt, so it is submitted
+	// when the session starts. Only a tab's first launch sets it, and it is
+	// dropped whenever Resume is set: a resumed session already ran it.
+	FirstPrompt string
 }
 
 // buildAgentCommand assembles the env-prefixed shell command for an agent.
@@ -68,6 +72,11 @@ func buildAgentCommand(agentType AgentType, command, sessionName, profileDir, mc
 	}
 	if opts.Isolated && agentType == AgentClaude {
 		cmd += " --settings " + shellutil.Quote(config.ClaudeSandboxSettingsJSON(opts.AllowUnsandboxedCommands))
+	}
+	if agentType == AgentClaude && opts.FirstPrompt != "" && !opts.Resume {
+		// "--" ends the options, so a variadic flag such as --mcp-config can
+		// never swallow the prompt as one more value.
+		cmd += " -- " + shellutil.Quote(opts.FirstPrompt)
 	}
 	if agentType == AgentClaude {
 		// State the renderer explicitly in both directions. Claude's /tui command

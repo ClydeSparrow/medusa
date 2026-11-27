@@ -22,27 +22,33 @@ func (a *App) handleShowQuickDuplicateDialog(msg messages.ShowQuickDuplicateDial
 	a.dialogDefaultName = generateWorkspaceName(msg.Repos)
 	a.dialog = common.NewInputDialog(DialogQuickDuplicate, "Quick Duplicate", a.dialogDefaultName)
 	a.dialog.SetMessage("Enter a name for the new workspace.")
+	repos := a.dialogWorkspace.Repos
 	a.dialog.SetInputValidate(func(s string) string {
-		s = validation.SanitizeInput(s)
-		if s == "" {
-			return ""
-		}
-		if err := validation.ValidateWorkspaceName(s); err != nil {
-			return err.Error()
-		}
-		if a.workspaceNameExists(s) {
-			return "workspace with this name already exists"
-		}
-		for _, repo := range a.dialogWorkspace.Repos {
-			if git.BranchExists(repo.Path, s) {
-				return fmt.Sprintf("branch already exists in %s", repo.Name)
-			}
-		}
-		return ""
+		return a.validateNewWorkspaceName(validation.SanitizeInput(s), repos)
 	})
 	a.dialog.SetSize(a.width, a.height)
 	a.dialog.SetShowKeymapHints(a.config.UI.ShowKeymapHints)
 	a.dialog.Show()
+}
+
+// validateNewWorkspaceName returns why name cannot be a new workspace and
+// branch over repos, or "" when it can (or is empty).
+func (a *App) validateNewWorkspaceName(name string, repos []data.RepoRef) string {
+	if name == "" {
+		return ""
+	}
+	if err := validation.ValidateWorkspaceName(name); err != nil {
+		return err.Error()
+	}
+	if a.workspaceNameExists(name) {
+		return "workspace with this name already exists"
+	}
+	for _, repo := range repos {
+		if git.BranchExists(repo.Path, name) {
+			return fmt.Sprintf("branch already exists in %s", repo.Name)
+		}
+	}
+	return ""
 }
 
 // handleShowCreateWorkspaceDialog shows a recents picker or falls back to the

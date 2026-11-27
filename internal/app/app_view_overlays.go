@@ -121,6 +121,14 @@ func (a *App) composeOverlays(canvas *lipgloss.Canvas) {
 		canvas.Compose(compositor.NewStringDrawable(view, x, y))
 	}
 
+	// Ticket launch dialog
+	if a.launch.ticket.Visible() {
+		view := a.launch.ticket.View()
+		width, height := viewDimensions(view)
+		x, y := a.centeredPosition(width, height)
+		canvas.Compose(compositor.NewStringDrawable(view, x, y))
+	}
+
 	// MR & CI checks overlay
 	if a.checksOverlayVisible() {
 		checksView := a.mrChecks.overlay.View()

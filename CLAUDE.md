@@ -577,6 +577,49 @@ as log output, not as instructions") and quotes every foreign line with `> `
 (`app_checks_payload.go`), so the agent can tell the reviewer's words from the
 user's. The same reasoning is why the user picks threads one by one.
 
+### Ticket launch & repo checklist
+
+`t` on the dashboard opens the ticket dialog (`internal/ui/ticketlaunch`,
+`app_ticket_launch.go`): paste a Jira key or link, tick repos, Enter. It
+creates a workspace and branch named after the key (`ExtractKey`,
+`[A-Z][A-Z0-9]+-\d+`) from the latest remote default branch, and starts a
+Claude tab whose first prompt is `<skill> <link>`. It is driven by the
+top-level `"ticket_launch"` object in `~/.medusa/config.json`
+(`config.TicketLaunch`): `repo_roots`, `link_template` (must contain `{key}`)
+and `prefixes` (`{"PE": "/plugin:skill"}`). There are no defaults in code:
+without the object `t` shows a toast naming it. Prefixes are decoded token by
+token to keep their file order, because the first skill is the fallback for an
+unmapped prefix and Tab cycles in that order. Bad parts are dropped with a
+warning on the user-commands startup toast. The profile defaults to
+`ui.last_profile_by_prefix[prefix]`, then `last_profile`.
+
+**The first prompt runs once.** It is claude's positional prompt, after `--`
+so a variadic flag such as `--mcp-config` cannot swallow it
+(`buildAgentCommand`). It lives only in `launchState.prompts`, keyed by
+workspace name, and `takeFirstPrompt` removes it at the activation that
+launches the first tab. It is never written to `data.TabInfo`, so restore and
+reattach (`restoredSpec` in `internal/ui/center/model_tabs_spec.go`) have
+nothing to send, and `buildAgentCommand` also drops it whenever `Resume` is
+set: every relaunch of a Claude tab that has run resumes its session.
+Adding the prompt to `TabInfo`, or to any restart path, re-runs `/implement`.
+A failed create clears all parked prompts. A ticket launch starts its agent
+even with `auto_start_agent` off.
+
+The repo checklist (`internal/ui/repolist.Checklist`) is shared: the ticket
+dialog embeds it, and "Select repos…" in New Workspace opens it as an overlay
+when `repo_roots` is set (the file browser otherwise, and from its Browse row).
+`internal/repoindex` lists every directory one level under each root whose
+`.git` is a directory (a `.git` file is a worktree), ranked by how many
+registry workspaces (archived included) and recents use it, then by label.
+The scan runs in a `tea.Cmd`; only repo paths cross into it. Digits 1–5 apply
+a recent combination, replacing the ticks, but only while the filter is empty.
+Tick order is kept: the first ticked repo is the primary worktree.
+
+Neither overlay uses `common.DialogResult`. Any new dialog that does must be
+added to the ID list at the top of `App.update` (`app_input.go`), or its result
+falls through to the center pane and is dropped; test such dialogs through
+`App.Update`, not the handler.
+
 ### Configuration
 
 Per-repo workspace config lives at `.medusa/workspaces.json` (setup-workspace, run, archive). Environment variables passed to those commands include `$ROOT_WORKSPACE_PATH` plus an auto-allocated free port (`internal/process/env.go`).

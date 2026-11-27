@@ -27,6 +27,9 @@ func (a *App) resizeOverlays() {
 	if a.launch.repoOverlay != nil {
 		a.launch.repoOverlay.SetSize(a.width, a.height)
 	}
+	if a.launch.ticket != nil {
+		a.launch.ticket.SetSize(a.width, a.height)
+	}
 }
 
 // routeOverlayInput sends msg to any visible overlay and returns handled=true
@@ -219,6 +222,10 @@ func (a *App) routeOverlayInput(msg tea.Msg, cmds *[]tea.Cmd) bool {
 	}
 
 	if a.routeRepoOverlayInput(msg) {
+		return true
+	}
+	if handled, cmd := a.routeTicketDialogInput(msg); handled {
+		*cmds = append(*cmds, cmd)
 		return true
 	}
 	return a.routeChecksOverlayInput(msg, cmds)
