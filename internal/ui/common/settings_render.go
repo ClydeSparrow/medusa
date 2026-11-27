@@ -24,6 +24,7 @@ func (s *SettingsDialog) build() *LineBuilder {
 	s.appendCheckbox(b, settingsItemKeymap, s.showKeymapHints, "Show keymap hints")
 	s.appendCheckbox(b, settingsItemHideSidebar, s.hideSidebar, "Hide sidebar")
 	s.appendCheckbox(b, settingsItemHideTerminal, s.hideTerminal, "Hide terminal")
+	s.appendCheckbox(b, settingsItemGroupRetro, s.groupRetro, "Group retro bundles (T on a group header)")
 	b.Blank()
 
 	// ── Shared Config ────────────────────────────────────────

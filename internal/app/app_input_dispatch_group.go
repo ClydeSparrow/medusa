@@ -47,6 +47,10 @@ func (a *App) routeGroupMsg(msg tea.Msg, cmds *[]tea.Cmd) bool {
 		}
 	case messages.ShowJournalPostDialog:
 		a.handleShowJournalPostDialog(msg)
+	case messages.BuildGroupRetro:
+		if cmd := a.handleBuildGroupRetro(msg); cmd != nil {
+			*cmds = append(*cmds, cmd)
+		}
 	case messages.DuplicateWorkspace:
 		if cmd := a.handleDuplicateWorkspace(msg); cmd != nil {
 			*cmds = append(*cmds, cmd)

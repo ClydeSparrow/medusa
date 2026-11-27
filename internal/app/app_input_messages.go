@@ -377,14 +377,10 @@ func (a *App) handleActionBarOpenIDE(msg messages.ActionBarOpenIDE) tea.Cmd {
 // ~/.claude/projects is included so sessions run outside Medusa still show up,
 // grouped under their own profile label.
 func newSkillUsageService(cfg *config.Config) *skillstats.Service {
-	claudeProjects := ""
-	if home, err := os.UserHomeDir(); err == nil {
-		claudeProjects = filepath.Join(home, ".claude", "projects")
-	}
 	return skillstats.NewService(
 		filepath.Join(cfg.Paths.Home, "skill-usage"),
 		cfg.Paths.ProfilesRoot,
-		claudeProjects,
+		claudeProjectsDir(),
 	)
 }
 

@@ -87,6 +87,25 @@ func discoverRoots(profilesRoot, claudeProjects string) []transcriptRoot {
 	return roots
 }
 
+// Transcript is one Claude Code session transcript and the profile it ran under.
+type Transcript struct {
+	Path    string
+	Profile string
+}
+
+// DiscoverTranscripts lists every transcript Claude Code still keeps, across
+// all Medusa profiles and ~/.claude/projects. Subagent transcripts are
+// included; callers that want only top-level sessions filter them out.
+func DiscoverTranscripts(profilesRoot, claudeProjects string) []Transcript {
+	var transcripts []Transcript
+	for _, root := range discoverRoots(profilesRoot, claudeProjects) {
+		for _, path := range transcriptFiles(root.dir) {
+			transcripts = append(transcripts, Transcript{Path: path, Profile: root.profile})
+		}
+	}
+	return transcripts
+}
+
 // transcriptFiles lists every .jsonl transcript under a root, one level of
 // project directories deep plus any nesting Claude Code may add.
 func transcriptFiles(root string) []string {

@@ -65,6 +65,12 @@ type ShowGroupJournal struct {
 	Label string
 }
 
+// BuildGroupRetro asks for a retro bundle of a group. Like the journal, the
+// Ungrouped pseudo-group has none, so an empty Label is never sent.
+type BuildGroupRetro struct {
+	Label string
+}
+
 // ShowJournalPostDialog asks for a one-line user note to add to a group's journal.
 type ShowJournalPostDialog struct {
 	Label string
