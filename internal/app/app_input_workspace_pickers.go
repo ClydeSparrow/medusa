@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 	"os"
+
+	tea "charm.land/bubbletea/v2"
 	"path/filepath"
 	"strings"
 
@@ -43,8 +45,9 @@ func (a *App) handleShowQuickDuplicateDialog(msg messages.ShowQuickDuplicateDial
 	a.dialog.Show()
 }
 
-// handleShowCreateWorkspaceDialog shows a recents picker or falls back to file picker.
-func (a *App) handleShowCreateWorkspaceDialog() {
+// handleShowCreateWorkspaceDialog shows a recents picker or falls back to the
+// repo checklist or file picker.
+func (a *App) handleShowCreateWorkspaceDialog() tea.Cmd {
 	// Check for recent repo combinations
 	if a.recents != nil {
 		recents, _ := a.recents.List()
@@ -67,21 +70,17 @@ func (a *App) handleShowCreateWorkspaceDialog() {
 			a.dialog.SetSize(a.width, a.height)
 			a.dialog.SetShowKeymapHints(a.config.UI.ShowKeymapHints)
 			a.dialog.Show()
-			return
+			return nil
 		}
 	}
-	// No recents — go straight to file picker
-	a.showRepoFilePicker()
+	// No recents — go straight to repo selection
+	return a.showRepoFilePicker()
 }
 
-// showRepoFilePicker opens the file picker for selecting repos.
-func (a *App) showRepoFilePicker() {
+// showRepoFileBrowser opens the file picker for selecting repos.
+func (a *App) showRepoFileBrowser() {
 	logging.Info("Showing Add Repos file picker")
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = "/"
-	}
-	a.filePicker = common.NewFilePicker(DialogAddRepos, home, true)
+	a.filePicker = common.NewFilePicker(DialogAddRepos, userHome(), true)
 	a.filePicker.SetTitle("Select Repos")
 	a.filePicker.SetPrimaryActionLabel("Add repo")
 	a.filePicker.SetMultiSelect(true)

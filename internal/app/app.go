@@ -207,6 +207,9 @@ type App struct {
 	// MR and CI status (app_mr_status.go).
 	mrChecks mrChecksState
 
+	// Repo checklist and ticket launch (app_repo_checklist.go, app_ticket_launch.go).
+	launch launchState
+
 	// Hooks socket server (Claude Code lifecycle events)
 	hooksServer         *hooks.Server
 	hookWorkspaceStates map[string]hooks.EventType

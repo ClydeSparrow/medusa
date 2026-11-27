@@ -11,6 +11,10 @@ type Config struct {
 	// names each entry that was skipped and why, for a startup toast.
 	Commands        []UserCommand
 	CommandWarnings []string
+	// TicketLaunch is the "ticket_launch" object, nil when absent or unusable;
+	// TicketLaunchWarnings name what was dropped, for the same startup toast.
+	TicketLaunch         *TicketLaunch
+	TicketLaunchWarnings []string
 }
 
 // AssistantConfig defines how to launch an AI assistant
@@ -41,5 +45,6 @@ func DefaultConfig() (*Config, error) {
 		},
 	}
 	cfg.Commands, cfg.CommandWarnings = loadUserCommands(paths.ConfigPath)
+	cfg.TicketLaunch, cfg.TicketLaunchWarnings = loadTicketLaunch(paths.ConfigPath)
 	return cfg, nil
 }

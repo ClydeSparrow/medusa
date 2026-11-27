@@ -74,9 +74,8 @@ func (a *App) handleDialogResult(result common.DialogResult) tea.Cmd {
 		recents := a.dialogRecents
 		a.dialogRecents = nil
 		if result.Index >= len(recents) {
-			// User chose "Select repos…" — open file picker
-			a.showRepoFilePicker()
-			return nil
+			// User chose "Select repos…" — open the checklist or file picker
+			return a.showRepoFilePicker()
 		}
 		// User chose a recent combo — use those repos directly
 		entry := recents[result.Index]
