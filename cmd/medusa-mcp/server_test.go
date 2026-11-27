@@ -121,6 +121,12 @@ func TestServeInitializeEchoesProtocolVersion(t *testing.T) {
 	if info["name"] != "medusa" || info["version"] == "" {
 		t.Errorf("serverInfo = %+v", info)
 	}
+	// Instructions reach every session's system prompt; tool descriptions may
+	// be deferred, so this is where the agent learns both tools exist.
+	instructions, _ := result["instructions"].(string)
+	if !strings.Contains(instructions, "post") || !strings.Contains(instructions, "search") {
+		t.Errorf("instructions = %q, want both tools named", instructions)
+	}
 }
 
 // TestServeInitializeDefaultsProtocolVersion verifies a client that names no
