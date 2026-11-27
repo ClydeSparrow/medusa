@@ -46,6 +46,7 @@ func TestJournalSearcherMatchesEveryKeywordCaseInsensitively(t *testing.T) {
 		journal.Entry{Workspace: "alpha", Ticket: "PE-77", Kind: journal.KindDecision, Text: "Margin kept in bps"},
 		journal.Entry{Workspace: "beta", Ticket: "PE-88", Kind: journal.KindContract, Text: "margin renamed to ppm"},
 		journal.Entry{Workspace: "gamma", Kind: journal.KindSystem, Text: "gamma created"},
+		journal.Entry{Workspace: "delta", Kind: journal.KindContract, Text: "rate field renamed", Files: []string{"protos/quote.proto"}},
 	)
 	tests := []struct {
 		name           string
@@ -56,6 +57,7 @@ func TestJournalSearcherMatchesEveryKeywordCaseInsensitively(t *testing.T) {
 		{name: "keywords span fields", request: hooks.JournalSearchRequest{Query: "pe-77 margin"}, expectedOutput: []string{"Margin kept in bps"}},
 		{name: "workspace name matches", request: hooks.JournalSearchRequest{Query: "Beta"}, expectedOutput: []string{"margin renamed to ppm"}},
 		{name: "kind filters", request: hooks.JournalSearchRequest{Query: "margin", Kind: "decision"}, expectedOutput: []string{"Margin kept in bps"}},
+		{name: "path only in files matches", request: hooks.JournalSearchRequest{Query: "quote.proto"}, expectedOutput: []string{"[protos/quote.proto]"}},
 		{name: "system entries are searchable", request: hooks.JournalSearchRequest{Kind: "system"}, expectedOutput: []string{"gamma created"}},
 		{name: "since filters", request: hooks.JournalSearchRequest{Query: "margin", Since: searchTestBase.Add(30 * time.Second).Format(time.RFC3339)}, expectedOutput: []string{"margin renamed to ppm"}},
 		{name: "no match", request: hooks.JournalSearchRequest{Query: "margin retry"}, expectedOutput: nil},
@@ -148,6 +150,34 @@ func TestJournalSearcherCapsReplyBytes(t *testing.T) {
 	note := fmt.Sprintf("(… %d more cut by the 8 KiB reply cap", maxSearchLimit-shown)
 	if !strings.Contains(resp.Text, note) {
 		t.Errorf("reply = %q, want the truncation note %q", resp.Text, note)
+	}
+}
+
+// TestJournalSearcherShowsWorkspaceInResults verifies each result line names
+// its workspace, which the push format omits: an entry with no ticket that
+// matched on the workspace name would otherwise show no reason it matched.
+func TestJournalSearcherShowsWorkspaceInResults(t *testing.T) {
+	workspaces, store := newPostTestStores(t, pullTestWS("alpha", "ship", "/wt/alpha"))
+	appendSearchEntries(t, store, "ship", journal.Entry{Workspace: "beta", Kind: journal.KindDecision, Text: "dropped the retry"})
+
+	resp := newJournalSearcher(workspaces, store)(hooks.JournalSearchRequest{Cwd: "/wt/alpha", Query: "beta"})
+
+	lines := entryLines(resp.Text)
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "- beta · ") {
+		t.Errorf("lines = %q, want the workspace name leading the line", lines)
+	}
+}
+
+// TestJournalSearcherSaysWhenLimitIsCapped verifies a limit above
+// maxSearchLimit is reported in the header rather than cut silently.
+func TestJournalSearcherSaysWhenLimitIsCapped(t *testing.T) {
+	workspaces, store := newPostTestStores(t, pullTestWS("alpha", "ship", "/wt/alpha"))
+	appendSearchEntries(t, store, "ship", journal.Entry{Kind: journal.KindDecision, Text: "margin kept"})
+
+	resp := newJournalSearcher(workspaces, store)(hooks.JournalSearchRequest{Cwd: "/wt/alpha", Query: "margin", Limit: maxSearchLimit + 1})
+
+	if !strings.Contains(resp.Text, "(limit capped at 30)") {
+		t.Errorf("reply = %q, want the cap stated", resp.Text)
 	}
 }
 
