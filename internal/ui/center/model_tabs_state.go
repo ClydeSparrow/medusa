@@ -107,9 +107,8 @@ func (m *Model) isActiveTab(wsID string, tabID TabID) bool {
 	return tabs[activeIdx].ID == tabID
 }
 
-// removeTab removes a tab at index from the current workspace
-func (m *Model) removeTab(idx int) {
-	wsID := m.workspaceID()
+// removeTab removes the tab at idx from workspace wsID.
+func (m *Model) removeTab(wsID string, idx int) {
 	tabs := m.tabsByWorkspace[wsID]
 	if idx >= 0 && idx < len(tabs) {
 		m.tabsByWorkspace[wsID] = append(tabs[:idx], tabs[idx+1:]...)

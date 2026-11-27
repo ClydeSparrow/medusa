@@ -431,6 +431,9 @@ func (m *Model) Update(msg tea.Msg) (*Model, tea.Cmd) {
 		cmd := m.updatePTYRestart(msg)
 		cmds = append(cmds, cmd)
 
+	case commandExitProbe:
+		cmds = append(cmds, m.updateCommandExitProbe(msg))
+
 	case tabAutoRestart:
 		return m.updateTabAutoRestart(msg)
 

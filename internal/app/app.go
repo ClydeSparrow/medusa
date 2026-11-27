@@ -199,6 +199,11 @@ type App struct {
 	// journal, for the journal_pull hook request (app_journal_pull.go).
 	journalCursors *journal.CursorStore
 
+	// User commands (app_user_commands.go).
+	userCommands             []config.UserCommand
+	userCommandWarnings      []string
+	commandPickerWorkspaceID string
+
 	// Hooks socket server (Claude Code lifecycle events)
 	hooksServer         *hooks.Server
 	hookWorkspaceStates map[string]hooks.EventType
@@ -406,6 +411,7 @@ func New(version, commit, date string) (*App, error) {
 	// receive the same WORKSPACE_PORT the setup/run scripts use.
 	app.center.AgentManager().SetPortAllocator(scripts.Ports())
 	app.initHooksServer()
+	app.loadUserCommands()
 
 	// Initialize focus state on all components (dashboard is the default focus)
 	app.focusPane(messages.PaneDashboard)
@@ -433,6 +439,7 @@ func (a *App) Init() tea.Cmd {
 	if a.fileWatcherErr != nil {
 		cmds = append(cmds, a.toast.ShowWarning("File watching disabled; git status may be stale"))
 	}
+	cmds = append(cmds, a.userCommandWarningToast())
 	return a.safeBatch(cmds...)
 }
 

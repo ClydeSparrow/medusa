@@ -385,6 +385,8 @@ type LaunchScript struct {
 	Command     string
 	DisplayName string
 	Env         map[string]string
+	UserCommand bool // from the "commands" config: tab opens focused, survives prefix r
+	CloseOnExit bool // close the tab once the command's tmux session ends
 }
 
 // OpenDiff requests opening a diff viewer for a file

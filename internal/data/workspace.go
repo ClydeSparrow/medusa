@@ -61,6 +61,10 @@ type TabInfo struct {
 	// ScriptFullCmd is the env-prefixed shell command for script tabs,
 	// persisted so Restart can rerun the same command after a medusa restart.
 	ScriptFullCmd string `json:"script_full_cmd,omitempty"`
+	// UserCommand and CloseOnExit carry messages.LaunchScript's flags of the
+	// same names across a medusa restart.
+	UserCommand bool `json:"user_command,omitempty"`
+	CloseOnExit bool `json:"close_on_exit,omitempty"`
 }
 
 // ScriptsConfig holds the setup/run/archive script commands

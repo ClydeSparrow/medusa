@@ -123,6 +123,15 @@ func (m *Model) updatePTYFlush(msg PTYFlush) tea.Cmd {
 
 // updatePTYStopped handles PTYStopped.
 func (m *Model) updatePTYStopped(msg PTYStopped) tea.Cmd {
+	if tab := m.getTabByID(msg.WorkspaceID, msg.TabID); tab != nil && tab.CloseOnExit {
+		return m.probeCommandExit(tab, msg)
+	}
+	return m.restartOrReattachStoppedPTY(msg)
+}
+
+// restartOrReattachStoppedPTY restarts a stopped PTY reader with backoff, or
+// marks the tab detached and reattaches once the restart limit is reached.
+func (m *Model) restartOrReattachStoppedPTY(msg PTYStopped) tea.Cmd {
 	var cmds []tea.Cmd
 	// Terminal closed - mark tab as not running, but keep it visible
 	tab := m.getTabByID(msg.WorkspaceID, msg.TabID)

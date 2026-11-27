@@ -287,6 +287,12 @@ func (r *ScriptRunner) GetRunCommands(ws *data.Workspace) ([]RunCommand, map[str
 	return cmds, envMap, warnings, nil
 }
 
+// CommandEnv returns the env a run-script tab gets for ws (workspace vars,
+// ports, profile env, ws.Env), for commands that are not run scripts.
+func (r *ScriptRunner) CommandEnv(ws *data.Workspace) map[string]string {
+	return r.envBuilder.BuildEnvMap(ws)
+}
+
 // deriveScriptTabName returns a display name for a run-script tab: the
 // caller-supplied name when set, otherwise the command (trimmed, and truncated
 // with an ellipsis if longer than 24 runes). Falls back to "dev server" only

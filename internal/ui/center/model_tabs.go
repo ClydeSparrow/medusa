@@ -62,6 +62,8 @@ type ptyTabCreateResult struct {
 	Fullscreen               bool
 	Chrome                   bool
 	ScriptFullCmd            string // Only set for script tabs; enables in-place Restart.
+	UserCommand              bool
+	CloseOnExit              bool
 }
 
 type ptyTabReattachResult struct {
@@ -234,6 +236,8 @@ func (m *Model) handlePtyTabCreated(msg ptyTabCreateResult) tea.Cmd {
 		Fullscreen:               msg.Fullscreen,
 		Chrome:                   msg.Chrome,
 		ScriptFullCmd:            msg.ScriptFullCmd,
+		UserCommand:              msg.UserCommand,
+		CloseOnExit:              msg.CloseOnExit,
 	}
 
 	// Set up response writer for terminal queries (DSR, DA, etc.)
@@ -307,7 +311,13 @@ func (m *Model) closeCurrentTab() tea.Cmd {
 }
 
 func (m *Model) closeTabAt(index int) tea.Cmd {
-	tabs := m.getTabs()
+	return m.closeTabIn(m.workspaceID(), index)
+}
+
+// closeTabIn closes the tab at index in workspace wsID, which need not be the
+// workspace on screen (a command can exit while another one is shown).
+func (m *Model) closeTabIn(wsID string, index int) tea.Cmd {
+	tabs := m.tabsByWorkspace[wsID]
 	if len(tabs) == 0 || index < 0 || index >= len(tabs) {
 		return nil
 	}
@@ -346,17 +356,17 @@ func (m *Model) closeTabAt(index int) tea.Cmd {
 	tab.markClosed()
 
 	// Remove from tabs
-	m.removeTab(index)
+	m.removeTab(wsID, index)
 
 	// Adjust active tab
-	tabs = m.getTabs() // Get updated tabs
-	activeIdx := m.getActiveTabIdx()
+	tabs = m.tabsByWorkspace[wsID]
+	activeIdx := m.activeTabByWorkspace[wsID]
 	if index == activeIdx {
 		if activeIdx >= len(tabs) && activeIdx > 0 {
-			m.setActiveTabIdx(activeIdx - 1)
+			m.activeTabByWorkspace[wsID] = activeIdx - 1
 		}
 	} else if index < activeIdx {
-		m.setActiveTabIdx(activeIdx - 1)
+		m.activeTabByWorkspace[wsID] = activeIdx - 1
 	}
 
 	closedCmd := func() tea.Msg {

@@ -409,6 +409,8 @@ func (m *Model) addPlaceholderTab(ws *data.Workspace, info data.TabInfo, detache
 		Fullscreen:               info.Fullscreen,
 		Chrome:                   info.Chrome,
 		ScriptFullCmd:            info.ScriptFullCmd,
+		UserCommand:              info.UserCommand,
+		CloseOnExit:              info.CloseOnExit,
 	}
 	wsID := string(ws.ID())
 	m.appendTabOrdered(wsID, tab)

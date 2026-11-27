@@ -72,7 +72,8 @@ func (m *Model) createVimTab(filePath string, ws *data.Workspace) tea.Cmd {
 }
 
 // createScriptTab creates a new tab that runs a shell command with environment variables
-func (m *Model) createScriptTab(command, displayName string, env map[string]string, ws *data.Workspace) tea.Cmd {
+func (m *Model) createScriptTab(launch messages.LaunchScript) tea.Cmd {
+	ws, command, displayName, env := launch.Workspace, launch.Command, launch.DisplayName, launch.Env
 	if ws == nil {
 		return func() tea.Msg {
 			return messages.Error{Err: fmt.Errorf("no workspace selected"), Context: "creating script tab"}
@@ -118,10 +119,12 @@ func (m *Model) createScriptTab(command, displayName string, env map[string]stri
 			DisplayName:   displayName,
 			Agent:         agent,
 			TabID:         tabID,
-			Activate:      false,
+			Activate:      launch.UserCommand,
 			Rows:          termHeight,
 			Cols:          termWidth,
 			ScriptFullCmd: fullCmd,
+			UserCommand:   launch.UserCommand,
+			CloseOnExit:   launch.CloseOnExit,
 		}
 	}
 }

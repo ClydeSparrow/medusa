@@ -106,6 +106,7 @@ func defaultHelpSections() []HelpSection {
 			Bindings: []HelpBinding{
 				{"a", "Create new agent tab"},
 				{"r", "Run script (dev server)"},
+				{"c", "Run a command (\"commands\" in config.json)"},
 				{"x", "Close current tab"},
 				{"S", "Restart tab"},
 				{"n/p", "Next/prev tab"},

@@ -87,7 +87,9 @@ func (m *Model) CloseScriptTabs(wsID string) tea.Cmd {
 	var cmds []tea.Cmd
 	// Collect indices in reverse so removals don't shift later indices.
 	for i := len(tabs) - 1; i >= 0; i-- {
-		if tabs[i] != nil && tabs[i].Assistant == "script" {
+		// User-command tabs are not run scripts; restarting the dev server
+		// must not kill a lazygit or test run the user started.
+		if tabs[i] != nil && tabs[i].Assistant == "script" && !tabs[i].UserCommand {
 			if cmd := m.closeTabAt(i); cmd != nil {
 				cmds = append(cmds, cmd)
 			}
@@ -152,6 +154,7 @@ func (m *Model) GetTabsInfo() ([]data.TabInfo, int) {
 		fullscreen := tab.Fullscreen
 		chrome := tab.Chrome
 		scriptFullCmd := tab.ScriptFullCmd
+		userCommand, closeOnExit := tab.UserCommand, tab.CloseOnExit
 		tab.mu.Unlock()
 		status := "stopped"
 		if detached {
@@ -171,6 +174,8 @@ func (m *Model) GetTabsInfo() ([]data.TabInfo, int) {
 			Fullscreen:               fullscreen,
 			Chrome:                   chrome,
 			ScriptFullCmd:            scriptFullCmd,
+			UserCommand:              userCommand,
+			CloseOnExit:              closeOnExit,
 		})
 	}
 	return result, m.getActiveTabIdx()
@@ -198,6 +203,7 @@ func (m *Model) GetTabsInfoForWorkspace(wsID string) ([]data.TabInfo, int) {
 		fullscreen := tab.Fullscreen
 		chrome := tab.Chrome
 		scriptFullCmd := tab.ScriptFullCmd
+		userCommand, closeOnExit := tab.UserCommand, tab.CloseOnExit
 		tab.mu.Unlock()
 		status := "stopped"
 		if detached {
@@ -217,6 +223,8 @@ func (m *Model) GetTabsInfoForWorkspace(wsID string) ([]data.TabInfo, int) {
 			Fullscreen:               fullscreen,
 			Chrome:                   chrome,
 			ScriptFullCmd:            scriptFullCmd,
+			UserCommand:              userCommand,
+			CloseOnExit:              closeOnExit,
 		})
 	}
 	return result, m.activeTabByWorkspace[wsID]

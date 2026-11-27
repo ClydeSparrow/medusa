@@ -156,6 +156,7 @@ func (m *Model) helpLines(contentWidth int) []string {
 	if m.workspace != nil {
 		items = append(items,
 			m.helpItem("C-Spc a", "new agent tab"),
+			m.helpItem("C-Spc c", "run command"),
 		)
 	}
 	if hasTabs {

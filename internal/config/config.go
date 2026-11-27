@@ -7,6 +7,10 @@ type Config struct {
 	PortRangeSize int
 	Assistants    map[string]AssistantConfig
 	UI            UISettings
+	// Commands are the valid entries of the "commands" array; CommandWarnings
+	// names each entry that was skipped and why, for a startup toast.
+	Commands        []UserCommand
+	CommandWarnings []string
 }
 
 // AssistantConfig defines how to launch an AI assistant
@@ -36,5 +40,6 @@ func DefaultConfig() (*Config, error) {
 			},
 		},
 	}
+	cfg.Commands, cfg.CommandWarnings = loadUserCommands(paths.ConfigPath)
 	return cfg, nil
 }

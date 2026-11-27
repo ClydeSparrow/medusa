@@ -500,6 +500,24 @@ skill directly and no `Skill` tool call is emitted, so there is nothing in the
 transcript to attribute. Skill names with no `plugin:` prefix are bucketed as
 `personal` / `project` / `built-in` by locating the skill on disk.
 
+### User commands
+
+The top-level `"commands"` array in `~/.medusa/config.json`
+(`[{"name", "command", "key"?, "keep_open"?}]`, `config.UserCommand`) lists
+the user's own tools. `Ctrl-a c` opens a picker (a `common.Dialog` select,
+`app_user_commands.go`) for the active workspace — the dashboard's selected row
+— and a command's own `key` starts it directly as `Ctrl-a <key>`. Keys live
+behind the prefix because the center pane forwards every bare key to the agent.
+A command runs through the run-script path (`messages.LaunchScript` →
+`center.createScriptTab`) in the workspace root with the run scripts' env
+(`ScriptRunner.CommandEnv`), in a focused tab marked `UserCommand`, which
+`CloseScriptTabs` skips so `Ctrl-a r` never kills it. Unless `keep_open`, the
+tab closes when the command exits: on `PTYStopped` a `CloseOnExit` tab probes
+its tmux session and closes if the session is gone (`model_close_on_exit.go`),
+instead of the restart/reattach path that leaves run-script tabs up. Entries
+missing a name or command, reusing a key, or bound to a built-in prefix key
+(`reservedPrefixKeys`) are skipped with one warning toast at startup.
+
 ### Configuration
 
 Per-repo workspace config lives at `.medusa/workspaces.json` (setup-workspace, run, archive). Environment variables passed to those commands include `$ROOT_WORKSPACE_PATH` plus an auto-allocated free port (`internal/process/env.go`).

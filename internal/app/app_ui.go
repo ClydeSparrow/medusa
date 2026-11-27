@@ -236,6 +236,9 @@ func (a *App) handlePrefixCommand(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		}
 		return true, nil
 
+	case key.Matches(msg, a.keymap.RunCommand):
+		return true, a.openCommandPicker()
+
 	case key.Matches(msg, a.keymap.CloseTab):
 		if a.focusedPane == messages.PaneTerminal {
 			return true, a.sidebarTerminal.CloseActiveTab()
@@ -294,6 +297,9 @@ func (a *App) handlePrefixCommand(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		}
 	}
 
+	if uc, ok := a.userCommandForKey(msg.String()); ok {
+		return true, a.runUserCommandKey(uc)
+	}
 	return false, nil
 }
 
