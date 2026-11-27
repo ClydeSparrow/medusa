@@ -252,7 +252,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.handleShowQuickDuplicateDialog(msg)
 
 	case messages.ShowCreateWorkspaceDialog:
-		a.handleShowCreateWorkspaceDialog()
+		cmds = append(cmds, a.handleShowCreateWorkspaceDialog())
 
 	case messages.ShowRenameWorkspaceDialog:
 		if cmd := a.handleShowRenameWorkspaceDialog(msg); cmd != nil {

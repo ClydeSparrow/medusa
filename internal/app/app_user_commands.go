@@ -56,11 +56,12 @@ func usableUserCommands(commands []config.UserCommand, reserved map[string]bool)
 }
 
 // loadUserCommands takes the config's commands and the warnings to show once
-// at startup.
+// at startup. The ticket_launch warnings ride on the same toast.
 func (a *App) loadUserCommands() {
 	usable, warnings := usableUserCommands(a.config.Commands, reservedPrefixKeys(a.keymap))
 	a.userCommands = usable
 	a.userCommandWarnings = append(append([]string(nil), a.config.CommandWarnings...), warnings...)
+	a.userCommandWarnings = append(a.userCommandWarnings, a.config.TicketLaunchWarnings...)
 }
 
 func (a *App) userCommandWarningToast() tea.Cmd {

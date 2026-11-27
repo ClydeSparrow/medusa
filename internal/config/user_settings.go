@@ -26,12 +26,13 @@ type UISettings struct {
 	TmuxConfigPath               string
 	TmuxSyncInterval             string
 	TmuxPersistence              bool
-	NotificationSound            string          // Sound name from /System/Library/Sounds (empty = none)
-	IDE                          string          // Remembered IDE install launch path (.app bundle on macOS, binary on Linux)
-	CompoundApprove              bool            // Auto-approve compound Bash commands via hook
-	CollapsedGroups              map[string]bool // Dashboard group collapse state, keyed by group label ("" = Ungrouped)
-	GroupOrder                   []string        // Manual sidebar group order ("" = Ungrouped); labels absent from it stay alphabetical, after these
-	GroupRetro                   bool            // Opt-in: a key on a group header writes a retro bundle (default off)
+	NotificationSound            string            // Sound name from /System/Library/Sounds (empty = none)
+	IDE                          string            // Remembered IDE install launch path (.app bundle on macOS, binary on Linux)
+	CompoundApprove              bool              // Auto-approve compound Bash commands via hook
+	CollapsedGroups              map[string]bool   // Dashboard group collapse state, keyed by group label ("" = Ungrouped)
+	GroupOrder                   []string          // Manual sidebar group order ("" = Ungrouped); labels absent from it stay alphabetical, after these
+	GroupRetro                   bool              // Opt-in: a key on a group header writes a retro bundle (default off)
+	LastProfileByPrefix          map[string]string // Ticket launch: last profile picked per ticket prefix ("PE" → "Work")
 }
 
 func defaultUISettings() UISettings {
@@ -65,31 +66,32 @@ func loadUISettings(path string) UISettings {
 
 	var raw struct {
 		UI struct {
-			ShowKeymapHints              *bool           `json:"show_keymap_hints"`
-			HideSidebar                  *bool           `json:"hide_sidebar"`
-			HideTerminal                 *bool           `json:"hide_terminal"`
-			AutoStartAgent               *bool           `json:"auto_start_agent"`
-			SyncProfilePlugins           *bool           `json:"sync_profile_plugins"`
-			GlobalPermissions            *bool           `json:"global_permissions"`
-			AutoAddPermissions           *bool           `json:"auto_add_permissions"`
-			LastProfile                  *string         `json:"last_profile"`
-			LastIsolated                 *bool           `json:"last_isolated"`
-			LastSkipPermissions          *bool           `json:"last_skip_permissions"` // legacy → coalesced into LastPermissionMode
-			LastAllowUnsandboxedCommands *bool           `json:"last_allow_unsandboxed_commands"`
-			LastPermissionMode           *string         `json:"last_permission_mode"`
-			LastFullscreen               *bool           `json:"last_fullscreen"`
-			LastChrome                   *bool           `json:"last_chrome"`
-			Theme                        *string         `json:"theme"`
-			TmuxServer                   *string         `json:"tmux_server"`
-			TmuxConfigPath               *string         `json:"tmux_config"`
-			TmuxSyncInterval             *string         `json:"tmux_sync_interval"`
-			TmuxPersistence              *bool           `json:"tmux_persistence"`
-			NotificationSound            *string         `json:"notification_sound"`
-			IDE                          *string         `json:"ide"`
-			CompoundApprove              *bool           `json:"compound_approve"`
-			CollapsedGroups              map[string]bool `json:"collapsed_groups"`
-			GroupOrder                   []string        `json:"group_order"`
-			GroupRetro                   *bool           `json:"group_retro"`
+			ShowKeymapHints              *bool             `json:"show_keymap_hints"`
+			HideSidebar                  *bool             `json:"hide_sidebar"`
+			HideTerminal                 *bool             `json:"hide_terminal"`
+			AutoStartAgent               *bool             `json:"auto_start_agent"`
+			SyncProfilePlugins           *bool             `json:"sync_profile_plugins"`
+			GlobalPermissions            *bool             `json:"global_permissions"`
+			AutoAddPermissions           *bool             `json:"auto_add_permissions"`
+			LastProfile                  *string           `json:"last_profile"`
+			LastIsolated                 *bool             `json:"last_isolated"`
+			LastSkipPermissions          *bool             `json:"last_skip_permissions"` // legacy → coalesced into LastPermissionMode
+			LastAllowUnsandboxedCommands *bool             `json:"last_allow_unsandboxed_commands"`
+			LastPermissionMode           *string           `json:"last_permission_mode"`
+			LastFullscreen               *bool             `json:"last_fullscreen"`
+			LastChrome                   *bool             `json:"last_chrome"`
+			Theme                        *string           `json:"theme"`
+			TmuxServer                   *string           `json:"tmux_server"`
+			TmuxConfigPath               *string           `json:"tmux_config"`
+			TmuxSyncInterval             *string           `json:"tmux_sync_interval"`
+			TmuxPersistence              *bool             `json:"tmux_persistence"`
+			NotificationSound            *string           `json:"notification_sound"`
+			IDE                          *string           `json:"ide"`
+			CompoundApprove              *bool             `json:"compound_approve"`
+			CollapsedGroups              map[string]bool   `json:"collapsed_groups"`
+			GroupOrder                   []string          `json:"group_order"`
+			GroupRetro                   *bool             `json:"group_retro"`
+			LastProfileByPrefix          map[string]string `json:"last_profile_by_prefix"`
 		} `json:"ui"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -170,6 +172,7 @@ func loadUISettings(path string) UISettings {
 	if raw.UI.GroupRetro != nil {
 		settings.GroupRetro = *raw.UI.GroupRetro
 	}
+	settings.LastProfileByPrefix = raw.UI.LastProfileByPrefix
 	return settings
 }
 
@@ -213,6 +216,7 @@ func saveUISettings(path string, settings UISettings) error {
 	ui["collapsed_groups"] = settings.CollapsedGroups
 	ui["group_order"] = settings.GroupOrder
 	ui["group_retro"] = settings.GroupRetro
+	ui["last_profile_by_prefix"] = settings.LastProfileByPrefix
 	payload["ui"] = ui
 
 	data, err := json.MarshalIndent(payload, "", "  ")

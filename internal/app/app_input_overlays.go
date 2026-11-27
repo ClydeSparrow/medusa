@@ -24,6 +24,9 @@ func (a *App) resizeOverlays() {
 	if a.mrChecks.overlay != nil {
 		a.mrChecks.overlay.SetSize(a.width, a.height)
 	}
+	if a.launch.repoOverlay != nil {
+		a.launch.repoOverlay.SetSize(a.width, a.height)
+	}
 }
 
 // routeOverlayInput sends msg to any visible overlay and returns handled=true
@@ -215,6 +218,9 @@ func (a *App) routeOverlayInput(msg tea.Msg, cmds *[]tea.Cmd) bool {
 		}
 	}
 
+	if a.routeRepoOverlayInput(msg) {
+		return true
+	}
 	return a.routeChecksOverlayInput(msg, cmds)
 }
 

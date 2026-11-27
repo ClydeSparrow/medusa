@@ -113,6 +113,14 @@ func (a *App) composeOverlays(canvas *lipgloss.Canvas) {
 		canvas.Compose(journalDrawable)
 	}
 
+	// Repo checklist overlay
+	if a.launch.repoOverlay.Visible() {
+		view := a.launch.repoOverlay.View()
+		width, height := viewDimensions(view)
+		x, y := a.centeredPosition(width, height)
+		canvas.Compose(compositor.NewStringDrawable(view, x, y))
+	}
+
 	// MR & CI checks overlay
 	if a.checksOverlayVisible() {
 		checksView := a.mrChecks.overlay.View()
