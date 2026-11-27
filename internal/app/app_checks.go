@@ -80,16 +80,16 @@ func loadChecks(ws *data.Workspace) tea.Cmd {
 	}
 }
 
-// handleChecksLoaded refreshes the workspace's badge and, when the overlay
-// still shows that workspace, its contents.
+// handleChecksLoaded refreshes the workspace's cache entry and, when the
+// overlay still shows that workspace, its contents.
 func (a *App) handleChecksLoaded(msg checksLoaded) {
 	if a.findWorkspaceByID(string(msg.workspaceID)) == nil {
 		return
 	}
-	if a.dashboard != nil {
-		badge, ok := mrBadge(msg.repos)
-		a.dashboard.UpdateMRBadge(string(msg.workspaceID), badge, ok)
+	if a.mrChecks.cache == nil {
+		a.mrChecks.cache = map[data.WorkspaceID][]git.RepoChecks{}
 	}
+	a.mrChecks.cache[msg.workspaceID] = msg.repos
 	if o := a.mrChecks.overlay; o != nil && o.Visible() && o.WorkspaceID() == string(msg.workspaceID) {
 		o.SetRepos(msg.repos)
 	}

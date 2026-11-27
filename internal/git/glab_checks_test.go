@@ -105,34 +105,6 @@ func TestShouldCleanJobTraceTail(t *testing.T) {
 	}
 }
 
-// Breaks if a multi-repo row hides a failure or a failed lookup behind a
-// greener repo, or shows something for a workspace with no MR at all.
-func TestShouldPickWorstStateAcrossRepos(t *testing.T) {
-	cases := []struct {
-		name           string
-		states         []CheckState
-		expectedOutput CheckState
-		expectedCount  int
-	}{
-		{"failure beats unknown", []CheckState{CheckPassed, CheckUnknown, CheckFailed}, CheckFailed, 3},
-		{"unknown beats green", []CheckState{CheckPassed, CheckUnknown}, CheckUnknown, 2},
-		{"running beats green", []CheckState{CheckPassed, CheckRunning, CheckNoMR}, CheckRunning, 2},
-		{"no MR anywhere shows nothing", []CheckState{CheckNoMR, CheckNoMR}, CheckNoMR, 0},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			repos := make([]RepoChecks, len(tc.states))
-			for i, s := range tc.states {
-				repos[i] = RepoChecks{State: s}
-			}
-			worst, count, ok := WorstChecks(repos)
-			if worst.State != tc.expectedOutput || count != tc.expectedCount || ok != (tc.expectedCount > 0) {
-				t.Fatalf("worst=%v count=%d ok=%v", worst.State, count, ok)
-			}
-		})
-	}
-}
-
 // Breaks if a failed glab call reads as anything but unknown (a stale or
 // default green), or if an MR whose pipeline does not exist yet reads as a
 // failed lookup.
