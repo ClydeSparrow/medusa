@@ -162,6 +162,12 @@ func SnapshotWorkspaceForSave(ws *Workspace) *Workspace {
 		snap.Worktrees = make([]WorktreeRef, len(ws.Worktrees))
 		copy(snap.Worktrees, ws.Worktrees)
 	}
+	if ws.PinnedMRs != nil {
+		snap.PinnedMRs = make(map[string][]int, len(ws.PinnedMRs))
+		for repo, iids := range ws.PinnedMRs {
+			snap.PinnedMRs[repo] = append([]int(nil), iids...)
+		}
+	}
 	if ws.Env != nil {
 		snap.Env = make(map[string]string, len(ws.Env))
 		for k, v := range ws.Env {

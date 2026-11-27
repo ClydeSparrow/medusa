@@ -25,6 +25,7 @@ type mrChecksState struct {
 	overlay      *checks.Overlay
 	monitor      *mrmonitor.Model
 	pending      pendingPaste
+	pinTarget    pinTarget
 	paster       agentPaster // nil means the center pane
 	// cache is the last pass's result per workspace; polledAt is when it
 	// arrived (zero before the first pass).
@@ -42,13 +43,16 @@ type mrStatusResult struct {
 }
 
 // mrRepo is the snapshot one repo's lookup needs, read on the UI thread.
+// key names the source repo, so workspaces on the same repo share its calls.
 type mrRepo struct {
-	name, dir, branch string
+	name, dir, branch, key string
+	pins                   []int
 }
 
 type mrCandidate struct {
-	id    data.WorkspaceID
-	repos []mrRepo
+	id        data.WorkspaceID
+	ticketKey string
+	repos     []mrRepo
 }
 
 // startMRStatusPoller schedules the next pass. Without glab the feature stays
@@ -75,52 +79,44 @@ func (a *App) mrCandidates() []mrCandidate {
 	var candidates []mrCandidate
 	for _, ws := range a.allWorkspaces {
 		if pollableBranch(ws) {
-			candidates = append(candidates, mrCandidate{id: ws.ID(), repos: workspaceMRRepos(ws)})
+			candidates = append(candidates, newMRCandidate(ws))
 		}
 	}
 	return candidates
 }
 
-// workspaceMRRepos pairs each worktree with its repo's name. glab runs in the
-// worktree, which has the branch checked out and the repo's remotes.
+func newMRCandidate(ws *data.Workspace) mrCandidate {
+	return mrCandidate{id: ws.ID(), ticketKey: git.TicketKeyOf(ws.Name), repos: workspaceMRRepos(ws)}
+}
+
+// workspaceMRRepos pairs each worktree with its repo's name and pins. glab
+// runs in the worktree, which has the branch checked out and the repo's
+// remotes.
 func workspaceMRRepos(ws *data.Workspace) []mrRepo {
 	repos := make([]mrRepo, 0, len(ws.Worktrees))
 	for i, wt := range ws.Worktrees {
-		name := filepath.Base(wt.Root)
+		r := mrRepo{name: filepath.Base(wt.Root), dir: wt.Root, branch: wt.Branch, key: wt.Root}
 		if i < len(ws.Repos) {
-			name = ws.Repos[i].Name
+			r.name, r.key = ws.Repos[i].Name, ws.Repos[i].Path
 		}
-		repos = append(repos, mrRepo{name: name, dir: wt.Root, branch: wt.Branch})
+		r.pins = append([]int(nil), ws.PinnedMRs[r.name]...)
+		repos = append(repos, r)
 	}
 	return repos
 }
 
-// fetchMRStatus runs the lookups off the UI thread. A repo whose branch has
-// no upstream is skipped: it cannot have an MR yet. withThreads adds one
+// fetchMRStatus runs the lookups off the UI thread. withThreads adds one
 // `mr view` per open MR; it is set only while the monitor is open.
 func fetchMRStatus(candidates []mrCandidate, withThreads bool) tea.Cmd {
 	return func() tea.Msg {
+		pass := newMRPass(withThreads)
 		result := mrStatusResult{checks: map[data.WorkspaceID][]git.RepoChecks{}}
 		for _, c := range candidates {
-			result.checks[c.id] = fetchRepoChecks(c.repos, withThreads)
+			result.checks[c.id] = pass.workspace(c)
 		}
+		logging.Debug("MR status: %d glab calls for %d workspaces", pass.calls(), len(candidates))
 		return result
 	}
-}
-
-func fetchRepoChecks(repos []mrRepo, withThreads bool) []git.RepoChecks {
-	var checks []git.RepoChecks
-	for _, r := range repos {
-		if !git.HasUpstream(r.dir, r.branch) {
-			continue
-		}
-		rc := git.FetchRepoChecks(r.name, r.dir, r.branch, withThreads)
-		if rc.Err != nil {
-			logging.Debug("MR status: %s on %s: %v", r.name, r.branch, rc.Err)
-		}
-		checks = append(checks, rc)
-	}
-	return checks
 }
 
 // handleMRStatusResult replaces the cache whole, keeping only workspaces that

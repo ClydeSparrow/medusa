@@ -15,6 +15,10 @@ import (
 // in sequence, and a hung glab must not stall the pass.
 const glabChecksTimeout = 15 * time.Second
 
+// authoredMRsPerPage is the page size of the user's open-MR list. One page
+// is read; nobody keeps more open MRs in one repo.
+const authoredMRsPerPage = 100
+
 // glabNoPipelineText is what `glab ci get` prints (exit 1) for an MR whose
 // pipeline does not exist yet. It is not a failure, so it must not show `?`.
 const glabNoPipelineText = "No pipeline found"
@@ -59,6 +63,14 @@ func glabPipelineArgs(branch string) []string {
 	return []string{"ci", "get", "--branch=" + branch, "--with-job-details", "--output=json"}
 }
 
+func glabAuthoredMRsArgs() []string {
+	return []string{"mr", "list", "--author=@me", "--per-page=" + strconv.Itoa(authoredMRsPerPage), "--output=json"}
+}
+
+func glabMRViewArgs(iid int) []string {
+	return []string{"mr", "view", strconv.Itoa(iid), "--output=json"}
+}
+
 func glabThreadsArgs(iid int) []string {
 	return []string{"mr", "view", strconv.Itoa(iid), "--unresolved", "--output=json"}
 }
@@ -74,61 +86,30 @@ func HasUpstream(repoPath, branch string) bool {
 	return err == nil && remote != ""
 }
 
-// FetchRepoChecks looks up the open MR for branch and its pipeline, plus the
-// unresolved threads when withThreads is set. Any glab failure yields
-// CheckUnknown with Err set: the badge then shows `?`, never an older green.
-func FetchRepoChecks(repo, dir, branch string, withThreads bool) RepoChecks {
-	rc := RepoChecks{Repo: repo, Dir: dir, Branch: branch}
-	out, err := runGlab(dir, glabOpenMRArgs(branch))
-	if err == nil {
-		rc.MR, err = ParseOpenMR(out)
-	}
-	if err != nil {
-		return rc.failed(err)
-	}
-	if rc.MR == nil {
-		return rc
-	}
-	if err := rc.loadPipeline(); err != nil {
-		return rc.failed(err)
-	}
-	if withThreads {
-		if err := rc.loadThreads(); err != nil {
-			return rc.failed(err)
-		}
-	}
-	return rc
-}
-
 func (rc RepoChecks) failed(err error) RepoChecks {
 	rc.State, rc.Err = CheckUnknown, err
 	return rc
 }
 
-func (rc *RepoChecks) loadPipeline() error {
-	out, err := runGlab(rc.Dir, glabPipelineArgs(rc.Branch))
+// fetchPipeline returns the branch's pipeline; nil with no error for an MR
+// whose pipeline does not exist yet.
+func fetchPipeline(dir, branch string) (*Pipeline, error) {
+	out, err := runGlab(dir, glabPipelineArgs(branch))
 	if err != nil && strings.Contains(err.Error(), glabNoPipelineText) {
-		rc.State = CheckNoPipeline
-		return nil
-	}
-	if err == nil {
-		rc.Pipeline, err = ParsePipeline(out)
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	rc.State = PipelineState(rc.Pipeline)
-	return nil
+	return ParsePipeline(out)
 }
 
-func (rc *RepoChecks) loadThreads() error {
-	out, err := runGlab(rc.Dir, glabThreadsArgs(rc.MR.IID))
+func fetchThreads(dir string, iid int) ([]Discussion, error) {
+	out, err := runGlab(dir, glabThreadsArgs(iid))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	rc.Threads, err = ParseUnresolvedThreads(out)
-	rc.ThreadsLoaded = err == nil
-	return err
+	return ParseUnresolvedThreads(out)
 }
 
 // FetchJobTrace returns the last maxLines lines of a job's log, cleaned of

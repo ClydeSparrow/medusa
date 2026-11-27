@@ -26,6 +26,7 @@ const (
 var stateLabels = map[git.CheckState]string{
 	git.CheckFailed: "✗ failed", git.CheckRunning: "● running", git.CheckUnknown: "? unknown",
 	git.CheckPassed: "✓ passed", git.CheckNoPipeline: "no pipeline", git.CheckNoMR: "no MR",
+	git.CheckMRClosed: "not open",
 }
 
 var stateColors = map[git.CheckState]color.Color{
@@ -92,29 +93,38 @@ func (m *Model) bodyLines() []string {
 func (m *Model) columnWidths() (nameWidth, repoWidth int) {
 	for _, l := range m.lines {
 		nameWidth = max(nameWidth, lipgloss.Width(l.WorkspaceName))
-		repoWidth = max(repoWidth, lipgloss.Width(l.Repo.Name))
+		repoWidth = max(repoWidth, lipgloss.Width(l.Repo))
 	}
 	return min(nameWidth, maxNameColumn), min(repoWidth, maxNameColumn)
 }
 
 func (m *Model) renderLine(l Line, selected bool, nameWidth, repoWidth int) string {
-	name := ""
+	name, repoName := "", ""
 	if l.FirstOfGroup {
 		name = clean(l.WorkspaceName)
 	}
-	state := git.CheckNoMR
-	if l.Repo.Checks != nil {
-		state = l.Repo.Checks.State
+	if l.FirstOfRepo {
+		repoName = clean(l.Repo)
 	}
-	cells := pad(name, nameWidth) + "  " + pad(clean(l.Repo.Name), repoWidth) + "  " + pad(mrText(l.Repo.Checks), mrColumn)
+	state := git.CheckNoMR
+	if l.Checks != nil {
+		state = l.Checks.State
+	}
+	cells := pad(name, nameWidth) + "  " + pad(repoName, repoWidth) + "  " + pad(mrText(l.Checks), mrColumn)
 	stateStyle := lipgloss.NewStyle().Foreground(stateColor(state))
 	base := lipgloss.NewStyle()
 	if selected {
 		base = base.Bold(true).Background(common.ColorSelection)
 		stateStyle = stateStyle.Bold(true).Background(common.ColorSelection)
 	}
-	rest := detailText(l.Repo.Checks)
-	text := base.Render(cells+" ") + stateStyle.Render(pad(stateLabels[state], stateColumn)) + base.Render(" "+rest)
+	label := stateLabels[state]
+	if state == git.CheckMRClosed {
+		label = clean(l.Checks.MR.State)
+	}
+	text := base.Render(cells+" ") + stateStyle.Render(pad(label, stateColumn)) + base.Render(" "+detailText(l.Checks))
+	if relations := relationText(l.Checks); relations != "" {
+		text += base.Foreground(common.ColorMuted).Render("   " + relations)
+	}
 	return ansi.Truncate(text, m.width, "…")
 }
 
@@ -153,6 +163,18 @@ func detailText(rc *git.RepoChecks) string {
 	return strings.Join(nonEmpty(parts), "   ")
 }
 
+// relationText says why the MR is listed: "branch · stacked on PE-1".
+func relationText(rc *git.RepoChecks) string {
+	if rc == nil {
+		return ""
+	}
+	labels := rc.Labels()
+	for i, l := range labels {
+		labels[i] = clean(l)
+	}
+	return strings.Join(labels, " · ")
+}
+
 func (m *Model) noteLine() string {
 	return lipgloss.NewStyle().Foreground(common.ColorWarning).Render(m.note)
 }
@@ -161,7 +183,7 @@ func (m *Model) footer() string {
 	if !m.showKeymapHints {
 		return muted("esc close")
 	}
-	return muted("j/k move · enter checks · s send failed log · o open MR · r refresh · esc close")
+	return muted("j/k move · enter checks · s send failed log · o open MR · a pin MR · x unpin · r refresh · esc close")
 }
 
 func pad(text string, width int) string {

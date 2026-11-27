@@ -14,6 +14,12 @@ import (
 
 // composeOverlays adds overlay layers (dialogs, toasts, help, etc.) to the canvas.
 func (a *App) composeOverlays(canvas *lipgloss.Canvas) {
+	// MR & CI monitor: full screen, under everything it opens — the checks
+	// overlay, the pin dialog, toasts
+	if a.mrMonitorVisible() {
+		canvas.Compose(compositor.NewStringDrawable(a.mrChecks.monitor.View(time.Now()), 0, 0))
+	}
+
 	// Dialog overlay
 	if a.dialog != nil && a.dialog.Visible() {
 		dialogView := a.dialog.View()
@@ -127,11 +133,6 @@ func (a *App) composeOverlays(canvas *lipgloss.Canvas) {
 		width, height := viewDimensions(view)
 		x, y := a.centeredPosition(width, height)
 		canvas.Compose(compositor.NewStringDrawable(view, x, y))
-	}
-
-	// MR & CI monitor: full screen, under the checks overlay it opens
-	if a.mrMonitorVisible() {
-		canvas.Compose(compositor.NewStringDrawable(a.mrChecks.monitor.View(time.Now()), 0, 0))
 	}
 
 	// MR & CI checks overlay

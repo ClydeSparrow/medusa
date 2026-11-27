@@ -26,7 +26,7 @@ var (
 	jobSymbols = map[string]string{"failed": "✗", "success": "✓", "running": "●", "pending": "●", "canceled": "⊘"}
 	stateText  = map[git.CheckState]string{
 		git.CheckPassed: "✓ passed", git.CheckFailed: "✗ failed", git.CheckRunning: "● running",
-		git.CheckNoPipeline: "no pipeline", git.CheckUnknown: "? unknown",
+		git.CheckNoPipeline: "no pipeline", git.CheckUnknown: "? unknown", git.CheckMRClosed: "MR not open",
 	}
 )
 
@@ -50,6 +50,9 @@ func (o *Overlay) title() string {
 	text := "Checks — " + o.workspaceName
 	if o.repo != "" {
 		text += " · " + o.repo
+	}
+	if o.mrIID != 0 {
+		text += fmt.Sprintf(" !%d", o.mrIID)
 	}
 	switch o.mode {
 	case ModeThreads:

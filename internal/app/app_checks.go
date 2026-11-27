@@ -63,17 +63,17 @@ func (a *App) openChecksOverlay() tea.Cmd {
 	case !git.GlabAvailable():
 		return a.toast.ShowInfo("MR & CI checks need the glab CLI")
 	}
-	return a.showChecksOverlay(ws, "")
+	return a.showChecksOverlay(ws, "", 0)
 }
 
-// openChecksForRepo opens the overlay for one repo of a workspace, filled
-// from the cache at once and then reloaded.
-func (a *App) openChecksForRepo(workspaceID, repo string) tea.Cmd {
+// openChecksForMR opens the overlay for one MR of a workspace repo (iid 0:
+// the whole repo), filled from the cache at once and then reloaded.
+func (a *App) openChecksForMR(workspaceID, repo string, iid int) tea.Cmd {
 	ws := a.findWorkspaceByID(workspaceID)
 	if ws == nil {
 		return a.toast.ShowWarning("The workspace was removed")
 	}
-	cmd := a.showChecksOverlay(ws, repo)
+	cmd := a.showChecksOverlay(ws, repo, iid)
 	if cached, ok := a.mrChecks.cache[ws.ID()]; ok {
 		a.mrChecks.overlay.SetRepos(cached)
 		a.mrChecks.overlay.MarkLoading()
@@ -81,11 +81,11 @@ func (a *App) openChecksForRepo(workspaceID, repo string) tea.Cmd {
 	return cmd
 }
 
-func (a *App) showChecksOverlay(ws *data.Workspace, repo string) tea.Cmd {
+func (a *App) showChecksOverlay(ws *data.Workspace, repo string, iid int) tea.Cmd {
 	if a.mrChecks.overlay == nil {
 		a.mrChecks.overlay = checks.New()
 	}
-	a.mrChecks.overlay.OpenRepo(string(ws.ID()), ws.Name, repo)
+	a.mrChecks.overlay.OpenMR(string(ws.ID()), ws.Name, repo, iid)
 	a.mrChecks.overlay.SetSize(a.width, a.height)
 	a.mrChecks.overlay.SetShowKeymapHints(a.config == nil || a.config.UI.ShowKeymapHints)
 	a.mrChecks.pending = pendingPaste{}
@@ -93,9 +93,9 @@ func (a *App) showChecksOverlay(ws *data.Workspace, repo string) tea.Cmd {
 }
 
 func loadChecks(ws *data.Workspace) tea.Cmd {
-	id, repos := ws.ID(), workspaceMRRepos(ws)
+	candidate := newMRCandidate(ws)
 	return func() tea.Msg {
-		return checksLoaded{workspaceID: id, repos: fetchRepoChecks(repos, true)}
+		return checksLoaded{workspaceID: candidate.id, repos: newMRPass(true).workspace(candidate)}
 	}
 }
 
