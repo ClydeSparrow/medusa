@@ -34,6 +34,11 @@ func runGit(t *testing.T, dir string, args ...string) string {
 		"GIT_AUTHOR_EMAIL=test@example.com",
 		"GIT_COMMITTER_NAME=Test",
 		"GIT_COMMITTER_EMAIL=test@example.com",
+		// Ignore the developer's global and system config: a global
+		// core.hooksPath hook (e.g. one refusing commits to master) would
+		// otherwise fire inside these temp repos.
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_NOSYSTEM=1",
 	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

@@ -155,8 +155,11 @@ func detectUpstreamGone(repoPath, branch string) (MergeCheck, error) {
 }
 
 // confirmWithGlab upgrades the deleted-upstream heuristic to a confirmed merge.
-// A glab that is missing, broken, or too slow leaves the heuristic standing on
-// its own; a glab that answers is believed either way.
+// Without glab installed the heuristic stands on its own. A glab that answers is
+// believed either way. A glab that is installed but fails (bad flag, auth,
+// timeout) withholds the verdict instead: the heuristic alone is wrong for a
+// branch whose upstream name differs from its local name, and the failure is
+// worth a retry on the next poll.
 func confirmWithGlab(repoPath, branch string) MergeCheck {
 	bin, err := lookGlab("glab")
 	if err != nil {
@@ -164,7 +167,7 @@ func confirmWithGlab(repoPath, branch string) MergeCheck {
 	}
 	out, err := runGlabMRList(bin, repoPath, branch)
 	if err != nil {
-		return MergeCheck{Merged: true, Reason: "remote branch deleted (MR merged)"}
+		return MergeCheck{Reason: "remote branch deleted but the glab merged-MR check failed: " + err.Error()}
 	}
 	mr := mrRefPattern.FindString(out)
 	if mr == "" {
@@ -173,11 +176,17 @@ func confirmWithGlab(repoPath, branch string) MergeCheck {
 	return MergeCheck{Merged: true, Reason: "remote branch deleted (" + mr + " merged)"}
 }
 
+// glabMRListArgs is the one place the `glab mr list` command line is built, so
+// the test that checks it against `glab mr list --help` covers what runs.
+func glabMRListArgs(branch string) []string {
+	return []string{"mr", "list", "--source-branch=" + branch, "--merged"}
+}
+
 func glabMRList(bin, repoPath, branch string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), glabTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, bin, "mr", "list", "--source-branch="+branch, "--state=merged")
+	cmd := exec.CommandContext(ctx, bin, glabMRListArgs(branch)...)
 	cmd.Dir = repoPath
 	cmd.Env = filteredGitEnv()
 
