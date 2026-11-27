@@ -2,7 +2,7 @@ BINARY_NAME := medusa
 MAIN_PACKAGE := ./cmd/medusa
 .DEFAULT_GOAL := build
 
-.PHONY: build test test-race bench lint fmt fmt-check vet clean run dev skills help release-check release-tag release-push release
+.PHONY: build install test test-race bench lint fmt fmt-check vet clean run dev skills help release-check release-tag release-push release
 
 build:
 	go build -o $(BINARY_NAME) $(MAIN_PACKAGE)
@@ -37,6 +37,22 @@ vet:
 clean:
 	rm -f $(BINARY_NAME) medusa-approve-compound medusa-hook-emit medusa-mcp
 
+# install builds the checked-out tree into INSTALL_DIR, the stable copy you run
+# as plain `medusa`. It builds into a staging dir and renames into place, so the
+# repo-root dev binaries are untouched and a running medusa keeps its old inode.
+INSTALL_DIR ?= $(HOME)/.local/bin
+INSTALL_BINARIES := medusa medusa-approve-compound medusa-hook-emit medusa-mcp
+
+install:
+	@if [ -n "$$(git status --porcelain --untracked-files=no)" ]; then echo "WARNING: uncommitted changes are included in this install"; fi
+	@echo "Installing $$(git rev-parse --abbrev-ref HEAD)@$$(git rev-parse --short HEAD) into $(INSTALL_DIR)"
+	@mkdir -p $(INSTALL_DIR)
+	@stage=$$(mktemp -d "$(INSTALL_DIR)/.medusa-install.XXXXXX") && \
+		for b in $(INSTALL_BINARIES); do go build -o "$$stage/$$b" ./cmd/$$b || { rm -rf "$$stage"; exit 1; }; done && \
+		for b in $(INSTALL_BINARIES); do mv -f "$$stage/$$b" "$(INSTALL_DIR)/$$b"; done && \
+		rm -rf "$$stage"
+	@echo "Done. Restart medusa (run it as plain 'medusa') to pick it up."
+
 run: build
 	./$(BINARY_NAME)
 
@@ -48,7 +64,8 @@ skills:
 
 help:
 	@echo "Available targets:"
-	@echo "  build      - Build the binary"
+	@echo "  build      - Build the binaries into the repo root (dev build)"
+	@echo "  install    - Build into INSTALL_DIR (default ~/.local/bin), the stable copy run as 'medusa'"
 	@echo "  test       - Run all tests"
 	@echo "  test-race  - Run all tests with the race detector (mirrors CI)"
 	@echo "  lint       - Full end-of-dev gate: test-race + golangci-lint + 500-line check"
