@@ -63,8 +63,9 @@ func TestBuildAgentCommandNonClaudeHasNoClaudeFlags(t *testing.T) {
 		ClaudeSessionID: "x",
 		PermissionMode:  "auto",
 		Fullscreen:      true,
+		Chrome:          true,
 	})
-	for _, unwanted := range []string{"--session-id", "--resume", "--permission-mode", "--enable-auto-mode", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_NO_FLICKER"} {
+	for _, unwanted := range []string{"--session-id", "--resume", "--permission-mode", "--enable-auto-mode", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_NO_FLICKER", "chrome"} {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("non-claude must not contain %q: %s", unwanted, got)
 		}
@@ -135,5 +136,47 @@ func TestBuildAgentCommandMCPConfigSkippedForNonClaude(t *testing.T) {
 	got := buildAgentCommand(AgentType("viewer"), "run.sh", "s", "", mcpConfig, AgentOptions{})
 	if strings.Contains(got, "--mcp-config") {
 		t.Errorf("non-claude must not contain --mcp-config: %s", got)
+	}
+}
+
+// TestBuildAgentCommandChromeFlagAlwaysExplicit verifies exactly one of
+// --chrome / --no-chrome is passed for Claude. An omitted flag lets the
+// profile's claudeInChromeDefaultEnabled decide, so an unchecked box could not
+// turn Chrome off.
+func TestBuildAgentCommandChromeFlagAlwaysExplicit(t *testing.T) {
+	cases := []struct {
+		name     string
+		chrome   bool
+		expected string
+		rejected string
+	}{
+		{name: "on", chrome: true, expected: " --chrome", rejected: "--no-chrome"},
+		{name: "off", chrome: false, expected: " --no-chrome", rejected: " --chrome"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", "", AgentOptions{ClaudeSessionID: "id", Chrome: tc.chrome})
+			if !strings.Contains(got, tc.expected) || strings.Contains(got, tc.rejected) {
+				t.Errorf("want %q and not %q: %s", tc.expected, tc.rejected, got)
+			}
+		})
+	}
+}
+
+func TestBuildAgentCommandChromeFlagOnResume(t *testing.T) {
+	cfg := t.TempDir()
+	writeConversation(t, cfg, "proj", "id")
+	got := buildAgentCommand(AgentClaude, "claude", "s", cfg, "", AgentOptions{ClaudeSessionID: "id", Resume: true, Chrome: true})
+	if !strings.Contains(got, " --chrome") || !strings.Contains(got, "--resume 'id'") {
+		t.Errorf("chrome must apply on resume too: %s", got)
+	}
+}
+
+func TestBuildAgentCommandChromeFlagAbsentForOtherAssistants(t *testing.T) {
+	for _, assistant := range []AgentType{"codex", "gemini"} {
+		got := buildAgentCommand(assistant, string(assistant), "s", "", "", AgentOptions{Chrome: true})
+		if strings.Contains(got, "chrome") {
+			t.Errorf("%s must not get a chrome flag: %s", assistant, got)
+		}
 	}
 }

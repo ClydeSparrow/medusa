@@ -197,28 +197,7 @@ func (a *App) handleDialogResult(result common.DialogResult) tea.Cmd {
 		}
 
 	case DialogCustomizeTab:
-		if a.activeWorkspace != nil {
-			isolated := result.CheckboxValue
-			allowUnsandboxed := result.Checkbox2Value
-			permMode := defaultPermissionMode(result.SelectValue)
-			fullscreen := result.Checkbox3Value
-			a.config.UI.LastIsolated = isolated
-			a.config.UI.LastAllowUnsandboxedCommands = allowUnsandboxed
-			a.config.UI.LastPermissionMode = permMode
-			a.config.UI.LastFullscreen = fullscreen
-			_ = a.config.SaveUISettings()
-			ws := a.activeWorkspace
-			return func() tea.Msg {
-				return messages.LaunchAgent{
-					Assistant:                "claude",
-					Workspace:                ws,
-					Isolated:                 isolated,
-					AllowUnsandboxedCommands: allowUnsandboxed,
-					PermissionMode:           permMode,
-					Fullscreen:               fullscreen,
-				}
-			}
-		}
+		return a.launchFromCustomizeTab(result)
 
 	case DialogSetNote:
 		if workspace != nil {

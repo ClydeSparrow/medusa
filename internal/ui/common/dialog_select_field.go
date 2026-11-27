@@ -52,7 +52,7 @@ func (d *Dialog) checkbox2Disabled() bool {
 }
 
 // SetCheckboxDescription attaches a muted multi-line description rendered
-// below the corresponding checkbox. idx is 1-based (1, 2, or 3).
+// below the corresponding checkbox. idx is 1-based (1 through 4).
 func (d *Dialog) SetCheckboxDescription(idx int, desc string) *Dialog {
 	switch idx {
 	case 1:
@@ -61,6 +61,8 @@ func (d *Dialog) SetCheckboxDescription(idx int, desc string) *Dialog {
 		d.checkbox2Desc = desc
 	case 3:
 		d.checkbox3Desc = desc
+	case 4:
+		d.checkbox4Desc = desc
 	}
 	return d
 }
@@ -106,13 +108,16 @@ func (d *Dialog) cycleSelect(step int) {
 
 // Focus management for DialogInput. Slots are numbered:
 //
-//	0 = input, 1 = checkbox1, 2 = checkbox2, 3 = checkbox3, 4 = select.
+//	0 = input, 1-4 = checkbox1-4, 5 = select.
 //
 // advanceFocus walks the slot ring, skipping slots whose field is absent.
-const focusSlotCount = 5
+const (
+	focusSlotSelect = 5
+	focusSlotCount  = 6
+)
 
 func (d *Dialog) hasFocusableFields() bool {
-	return d.checkboxLabel != "" || d.checkbox2Label != "" || d.checkbox3Label != "" || d.selectLabel != ""
+	return d.checkboxLabel != "" || d.checkbox2Label != "" || d.checkbox3Label != "" || d.checkbox4Label != "" || d.selectLabel != ""
 }
 
 func (d *Dialog) currentFocusIdx() int {
@@ -123,8 +128,10 @@ func (d *Dialog) currentFocusIdx() int {
 		return 2
 	case d.checkbox3Focused:
 		return 3
-	case d.selectFocused:
+	case d.checkbox4Focused:
 		return 4
+	case d.selectFocused:
+		return focusSlotSelect
 	}
 	return 0
 }
@@ -140,6 +147,8 @@ func (d *Dialog) fieldExists(idx int) bool {
 	case 3:
 		return d.checkbox3Label != ""
 	case 4:
+		return d.checkbox4Label != ""
+	case focusSlotSelect:
 		return d.selectLabel != ""
 	}
 	return false
@@ -149,7 +158,8 @@ func (d *Dialog) setFocus(idx int) {
 	d.checkboxFocused = idx == 1
 	d.checkbox2Focused = idx == 2
 	d.checkbox3Focused = idx == 3
-	d.selectFocused = idx == 4
+	d.checkbox4Focused = idx == 4
+	d.selectFocused = idx == focusSlotSelect
 	if idx == 0 {
 		d.input.Focus()
 	} else {

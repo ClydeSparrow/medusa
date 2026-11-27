@@ -107,6 +107,7 @@ func (m *Model) ReattachTabByID(wsID string, tabID TabID) tea.Cmd {
 	claudeSessionID := tab.ClaudeSessionID
 	scriptFullCmd := tab.ScriptFullCmd
 	fullscreen := tab.Fullscreen
+	chrome := tab.Chrome
 	tab.mu.Unlock()
 	if !detached {
 		return nil
@@ -154,7 +155,7 @@ func (m *Model) ReattachTabByID(wsID string, tabID TabID) tea.Cmd {
 		} else {
 			tags.Type = "agent"
 			tags.Assistant = assistant
-			agent, err = m.agentManager.CreateAgentWithTags(ws, appPty.AgentType(assistant), sessionName, uint16(termHeight), uint16(termWidth), tags, appPty.AgentOptions{Fullscreen: fullscreen})
+			agent, err = m.agentManager.CreateAgentWithTags(ws, appPty.AgentType(assistant), sessionName, uint16(termHeight), uint16(termWidth), tags, appPty.AgentOptions{Fullscreen: fullscreen, Chrome: chrome})
 		}
 		if err != nil {
 			return ptyTabReattachFailed{
@@ -175,6 +176,7 @@ func (m *Model) ReattachTabByID(wsID string, tabID TabID) tea.Cmd {
 			ScrollbackCapture: scrollback,
 			ClaudeSessionID:   claudeSessionID,
 			Fullscreen:        fullscreen,
+			Chrome:            chrome,
 		}
 	}
 }
@@ -294,7 +296,7 @@ func (m *Model) RestoreTabsFromWorkspace(ws *data.Workspace) tea.Cmd {
 			continue
 		}
 		restoreCount++
-		cmds = append(cmds, m.createAgentTabWithSession(tab.Assistant, ws, tab.SessionName, tab.Name, activate, tab.ClaudeSessionID, tab.Isolated, tab.AllowUnsandboxedCommands, tab.PermissionMode, tab.Fullscreen))
+		cmds = append(cmds, m.createAgentTabWithSession(tab.Assistant, ws, tab.SessionName, tab.Name, activate, tab.ClaudeSessionID, tab.Isolated, tab.AllowUnsandboxedCommands, tab.PermissionMode, tab.Fullscreen, tab.Chrome))
 	}
 	if restoreCount > 0 {
 		m.restoredWorkspaces[wsID] = struct{}{}
@@ -360,7 +362,7 @@ func (m *Model) AddTabsFromWorkspace(ws *data.Workspace, tabs []data.TabInfo) te
 			}
 			continue
 		}
-		cmds = append(cmds, m.createAgentTabWithSession(tab.Assistant, ws, sessionName, tab.Name, false, tab.ClaudeSessionID, tab.Isolated, tab.AllowUnsandboxedCommands, tab.PermissionMode, tab.Fullscreen))
+		cmds = append(cmds, m.createAgentTabWithSession(tab.Assistant, ws, sessionName, tab.Name, false, tab.ClaudeSessionID, tab.Isolated, tab.AllowUnsandboxedCommands, tab.PermissionMode, tab.Fullscreen, tab.Chrome))
 	}
 	return common.SafeBatch(cmds...)
 }
@@ -405,6 +407,7 @@ func (m *Model) addPlaceholderTab(ws *data.Workspace, info data.TabInfo, detache
 		AllowUnsandboxedCommands: info.AllowUnsandboxedCommands,
 		PermissionMode:           info.PermissionMode,
 		Fullscreen:               info.Fullscreen,
+		Chrome:                   info.Chrome,
 		ScriptFullCmd:            info.ScriptFullCmd,
 	}
 	wsID := string(ws.ID())

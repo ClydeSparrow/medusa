@@ -90,6 +90,8 @@ func (a *App) loadWorkspaces() tea.Cmd {
 			}
 		}
 
+		a.syncWorkspacePorts(workspaces)
+
 		// Phase B: detect directory orphans (directory exists but no metadata)
 		if a.config != nil && a.config.Paths.WorkspacesRoot != "" {
 			knownRoots := make(map[string]bool)
@@ -279,8 +281,11 @@ func (a *App) createWorkspace(name string, repos []data.RepoRef, bases []string,
 			ws.Group = group
 		}
 
+		a.allocateWorkspacePort(ws)
+
 		// Save workspace
 		if err := a.workspaces.Save(ws); err != nil {
+			a.releaseWorkspacePort(ws.Root())
 			// Rollback
 			if len(repos) == 1 {
 				_ = git.RemoveWorkspace(repos[0].Path, ws.Worktrees[0].Root)
@@ -349,6 +354,7 @@ func waitForGitFile(workspacePath string) {
 func (a *App) runSetupAsync(ws *data.Workspace) tea.Cmd {
 	return func() tea.Msg {
 		if err := a.scripts.RunSetup(ws); err != nil {
+			logging.Error("Setup failed for workspace %s (profile %q): %v", ws.Name, ws.Profile, err)
 			return messages.WorkspaceSetupComplete{Workspace: ws, Err: err}
 		}
 		return messages.WorkspaceSetupComplete{Workspace: ws}
@@ -373,8 +379,16 @@ func (a *App) deleteWorkspace(ws *data.Workspace, silent ...bool) tea.Cmd {
 		a.goHome()
 	}
 
+	// Teardown runs in the goroutine below; hand it a copy, since env building
+	// calls value-receiver methods that copy every field and would race with
+	// UI-thread writes to the live struct.
+	snap := data.SnapshotWorkspaceForSave(ws)
+
 	return func() tea.Msg {
 		var branchWarning string
+
+		// Before the worktrees go: archive/teardown scripts run inside them.
+		a.runWorkspaceTeardown(snap)
 
 		// Remove all worktrees (uniform layout: always iterate)
 		specs := make([]git.RepoSpec, len(ws.Repos))
@@ -399,6 +413,7 @@ func (a *App) deleteWorkspace(ws *data.Workspace, silent ...bool) tea.Cmd {
 
 		_ = a.workspaces.Delete(ws.ID())
 		_ = a.registry.RemoveWorkspace(string(ws.ID()))
+		a.releaseWorkspacePort(snap.Root())
 
 		return messages.WorkspaceDeleted{
 			Workspace:     ws,

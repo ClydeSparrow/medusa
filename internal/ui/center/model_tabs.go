@@ -60,6 +60,7 @@ type ptyTabCreateResult struct {
 	AllowUnsandboxedCommands bool
 	PermissionMode           string
 	Fullscreen               bool
+	Chrome                   bool
 	ScriptFullCmd            string // Only set for script tabs; enables in-place Restart.
 }
 
@@ -72,6 +73,7 @@ type ptyTabReattachResult struct {
 	ScrollbackCapture []byte
 	ClaudeSessionID   string
 	Fullscreen        bool
+	Chrome            bool
 }
 
 type ptyTabReattachFailed struct {
@@ -89,14 +91,17 @@ func truncateDisplayName(name string) string {
 	return name
 }
 
-// createAgentTab creates a new agent tab with per-tab settings. Fullscreen is
-// a Claude-only renderer mode, so it is ignored for other assistants.
-func (m *Model) createAgentTab(assistant string, ws *data.Workspace, isolated, allowUnsandboxed bool, permissionMode string, fullscreen bool) tea.Cmd {
-	fullscreen = fullscreen && appPty.AgentType(assistant) == appPty.AgentClaude
-	return m.createAgentTabWithSession(assistant, ws, "", "", true, "", isolated, allowUnsandboxed, permissionMode, fullscreen)
+// createAgentTab creates a new agent tab with per-tab settings. Fullscreen and
+// Chrome are Claude-only launch options, so they are ignored for other
+// assistants.
+func (m *Model) createAgentTab(assistant string, ws *data.Workspace, isolated, allowUnsandboxed bool, permissionMode string, fullscreen, chrome bool) tea.Cmd {
+	isClaude := appPty.AgentType(assistant) == appPty.AgentClaude
+	fullscreen = fullscreen && isClaude
+	chrome = chrome && isClaude
+	return m.createAgentTabWithSession(assistant, ws, "", "", true, "", isolated, allowUnsandboxed, permissionMode, fullscreen, chrome)
 }
 
-func (m *Model) createAgentTabWithSession(assistant string, ws *data.Workspace, sessionName string, displayName string, activate bool, claudeSessionID string, isolated, allowUnsandboxed bool, permissionMode string, fullscreen bool) tea.Cmd {
+func (m *Model) createAgentTabWithSession(assistant string, ws *data.Workspace, sessionName string, displayName string, activate bool, claudeSessionID string, isolated, allowUnsandboxed bool, permissionMode string, fullscreen, chrome bool) tea.Cmd {
 	if ws == nil {
 		return func() tea.Msg {
 			return messages.Error{Err: fmt.Errorf("no workspace selected"), Context: "creating agent"}
@@ -122,6 +127,7 @@ func (m *Model) createAgentTabWithSession(assistant string, ws *data.Workspace, 
 			AllowUnsandboxedCommands: allowUnsandboxed,
 			PermissionMode:           permissionMode,
 			Fullscreen:               fullscreen,
+			Chrome:                   chrome,
 		}
 		if appPty.AgentType(assistant) == appPty.AgentClaude {
 			if claudeSessionID != "" {
@@ -169,6 +175,7 @@ func (m *Model) createAgentTabWithSession(assistant string, ws *data.Workspace, 
 			AllowUnsandboxedCommands: allowUnsandboxed,
 			PermissionMode:           permissionMode,
 			Fullscreen:               fullscreen,
+			Chrome:                   chrome,
 		}
 	}
 }
@@ -225,6 +232,7 @@ func (m *Model) handlePtyTabCreated(msg ptyTabCreateResult) tea.Cmd {
 		AllowUnsandboxedCommands: msg.AllowUnsandboxedCommands,
 		PermissionMode:           msg.PermissionMode,
 		Fullscreen:               msg.Fullscreen,
+		Chrome:                   msg.Chrome,
 		ScriptFullCmd:            msg.ScriptFullCmd,
 	}
 

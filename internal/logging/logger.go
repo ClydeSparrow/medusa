@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -32,6 +33,29 @@ func (l Level) String() string {
 	default:
 		return "UNKNOWN"
 	}
+}
+
+// LogLevelEnvVar names the environment variable that selects the log level.
+const LogLevelEnvVar = "MEDUSA_LOG_LEVEL"
+
+// ParseLevel maps a level name (case-insensitive) to a Level.
+// Unknown or empty names yield LevelInfo.
+func ParseLevel(name string) Level {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "debug":
+		return LevelDebug
+	case "warn", "warning":
+		return LevelWarn
+	case "error":
+		return LevelError
+	default:
+		return LevelInfo
+	}
+}
+
+// LevelFromEnv reads LogLevelEnvVar and parses it.
+func LevelFromEnv() Level {
+	return ParseLevel(os.Getenv(LogLevelEnvVar))
 }
 
 // Logger provides structured logging

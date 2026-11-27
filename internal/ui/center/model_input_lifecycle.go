@@ -17,7 +17,7 @@ import (
 
 // updateLaunchAgent handles messages.LaunchAgent.
 func (m *Model) updateLaunchAgent(msg messages.LaunchAgent) (*Model, tea.Cmd) {
-	return m, m.createAgentTab(msg.Assistant, msg.Workspace, msg.Isolated, msg.AllowUnsandboxedCommands, msg.PermissionMode, msg.Fullscreen)
+	return m, m.createAgentTab(msg.Assistant, msg.Workspace, msg.Isolated, msg.AllowUnsandboxedCommands, msg.PermissionMode, msg.Fullscreen, msg.Chrome)
 }
 
 // updateLaunchScript handles messages.LaunchScript.
@@ -72,6 +72,7 @@ func (m *Model) updatePtyTabReattachResult(msg ptyTabReattachResult) (*Model, te
 	tab.Detached = false
 	tab.Running = true
 	tab.Fullscreen = msg.Fullscreen
+	tab.Chrome = msg.Chrome
 	tab.monitorDirty = true
 	tab.autoRestartAttempt = 0
 	tab.WorkspaceRenamed = false
@@ -207,6 +208,7 @@ func (m *Model) updateTabAutoRestart(msg tabAutoRestart) (*Model, tea.Cmd) {
 	tabAllowUnsandboxed := tab.AllowUnsandboxedCommands
 	tabPermissionMode := tab.PermissionMode
 	tabFullscreen := tab.Fullscreen
+	tabChrome := tab.Chrome
 	tab.autoRestartAttempt = msg.Attempt
 	tab.mu.Unlock()
 
@@ -236,6 +238,7 @@ func (m *Model) updateTabAutoRestart(msg tabAutoRestart) (*Model, tea.Cmd) {
 	assistant := tab.Assistant
 	attempt := msg.Attempt
 	fullscreen := tabFullscreen && appPty.AgentType(assistant) == appPty.AgentClaude
+	chrome := tabChrome && appPty.AgentType(assistant) == appPty.AgentClaude
 
 	logging.Info("Auto-restart attempt %d/%d for tab %s", attempt, tabAutoRestartMax, tabID)
 
@@ -247,6 +250,7 @@ func (m *Model) updateTabAutoRestart(msg tabAutoRestart) (*Model, tea.Cmd) {
 			AllowUnsandboxedCommands: tabAllowUnsandboxed,
 			PermissionMode:           tabPermissionMode,
 			Fullscreen:               fullscreen,
+			Chrome:                   chrome,
 		}
 		if claudeSessionID != "" {
 			agentOpts.ClaudeSessionID = claudeSessionID
@@ -281,6 +285,7 @@ func (m *Model) updateTabAutoRestart(msg tabAutoRestart) (*Model, tea.Cmd) {
 			ScrollbackCapture: scrollback,
 			ClaudeSessionID:   claudeSessionID,
 			Fullscreen:        fullscreen,
+			Chrome:            chrome,
 		}
 	}
 }

@@ -65,6 +65,7 @@ func (m *Model) restartTab(index int) tea.Cmd {
 	tabAllowUnsandboxed := tab.AllowUnsandboxedCommands
 	tabPermissionMode := tab.PermissionMode
 	tabFullscreen := tab.Fullscreen
+	tabChrome := tab.Chrome
 	scriptFullCmd := tab.ScriptFullCmd
 	tab.mu.Unlock()
 
@@ -101,6 +102,7 @@ func (m *Model) restartTab(index int) tea.Cmd {
 	termHeight := tm.Height
 	assistant := tab.Assistant
 	fullscreen := tabFullscreen && appPty.AgentType(assistant) == appPty.AgentClaude
+	chrome := tabChrome && appPty.AgentType(assistant) == appPty.AgentClaude
 
 	return func() tea.Msg {
 		_ = tmux.KillSession(sessionName, tmuxOpts)
@@ -126,6 +128,7 @@ func (m *Model) restartTab(index int) tea.Cmd {
 				AllowUnsandboxedCommands: tabAllowUnsandboxed,
 				PermissionMode:           tabPermissionMode,
 				Fullscreen:               fullscreen,
+				Chrome:                   chrome,
 			}
 			if claudeSessionID != "" {
 				agentOpts.ClaudeSessionID = claudeSessionID
@@ -153,6 +156,7 @@ func (m *Model) restartTab(index int) tea.Cmd {
 			ScrollbackCapture: scrollback,
 			ClaudeSessionID:   claudeSessionID,
 			Fullscreen:        fullscreen,
+			Chrome:            chrome,
 		}
 	}
 }

@@ -207,6 +207,7 @@ func (a *App) handlePrefixCommand(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 					AllowUnsandboxedCommands: a.config.UI.LastAllowUnsandboxedCommands,
 					PermissionMode:           defaultPermissionMode(a.config.UI.LastPermissionMode),
 					Fullscreen:               a.config.UI.LastFullscreen,
+					Chrome:                   a.config.UI.LastChrome,
 				}
 			}
 		}
