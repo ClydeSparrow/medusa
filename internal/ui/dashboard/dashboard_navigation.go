@@ -211,7 +211,7 @@ func (m *Model) previewCurrentRow() tea.Cmd {
 				Workspace: row.Workspace,
 			}
 		}
-	case RowCreate:
+	case RowCreate, RowCreateFromTicket:
 		return func() tea.Msg { return messages.ShowWelcome{} }
 	}
 
@@ -263,6 +263,8 @@ func (m *Model) activateRow(viaClick bool) tea.Cmd {
 		return func() tea.Msg {
 			return messages.ShowCreateWorkspaceDialog{}
 		}
+	case RowCreateFromTicket:
+		return func() tea.Msg { return messages.ShowTicketLaunch{} }
 	case RowSectionHeader:
 		if row.IsUserGroup {
 			label := labelToKey(row.Label)
