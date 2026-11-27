@@ -7,8 +7,8 @@ import (
 	"github.com/Skowt/medusa/internal/hooks"
 )
 
-// postToolName is the one tool this server exposes. Claude Code namespaces it
-// per server, so the agent sees it as mcp__medusa__post.
+// postToolName names the write tool. Claude Code namespaces tools per server,
+// so the agent sees it as mcp__medusa__post.
 const postToolName = "post"
 
 // postToolDescription is agent-facing prompt text: it is the only thing telling
@@ -41,20 +41,34 @@ const (
 const maxRequestBytes = 32 << 10
 
 // postToolArguments is the caller-supplied half of a post. Nothing identifying
-// who is posting appears here by design: see callTool.
+// who is posting appears here by design.
+//
+// The working directory is the workspace identity, for post and search alike.
+// Claude Code spawns a stdio MCP server in the project directory, and Medusa
+// resolves the workspace, group and ticket from it — so an agent cannot file
+// an entry under a sibling's name. Accepting a cwd argument would hand that
+// away, and the journal is a trusted input channel into every session in the
+// group, which makes it a security decision rather than an ergonomic one.
 type postToolArguments struct {
 	Kind  string   `json:"kind"`
 	Text  string   `json:"text"`
 	Files []string `json:"files"`
 }
 
-// toolsListResult advertises the single tool.
+// toolsListResult advertises both tools.
 func toolsListResult() map[string]any {
-	return map[string]any{"tools": []any{map[string]any{
-		"name":        postToolName,
-		"description": postToolDescription,
-		"inputSchema": postInputSchema(),
-	}}}
+	return map[string]any{"tools": []any{
+		map[string]any{
+			"name":        postToolName,
+			"description": postToolDescription,
+			"inputSchema": postInputSchema(),
+		},
+		map[string]any{
+			"name":        searchToolName,
+			"description": searchToolDescription,
+			"inputSchema": searchInputSchema(),
+		},
+	}}
 }
 
 func postInputSchema() map[string]any {
@@ -85,31 +99,33 @@ func postInputSchema() map[string]any {
 // callTool runs one tools/call and renders its outcome as an MCP tool result.
 func callTool(params json.RawMessage, socket string) map[string]any {
 	var p struct {
-		Name      string            `json:"name"`
-		Arguments postToolArguments `json:"arguments"`
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return toolError("malformed tool call")
 	}
-	if p.Name != postToolName {
+	switch p.Name {
+	case postToolName:
+		return callPost(p.Arguments, socket)
+	case searchToolName:
+		return callSearch(p.Arguments, socket)
+	default:
 		return toolError("unknown tool: " + p.Name)
 	}
-	// The working directory is the workspace identity. Claude Code spawns a
-	// stdio MCP server in the project directory, and Medusa resolves the
-	// workspace, group and ticket from it — so an agent cannot file an entry
-	// under a sibling's name. Accepting a cwd argument would hand that away,
-	// and the journal is a trusted input channel into every session in the
-	// group, which makes it a security decision rather than an ergonomic one.
+}
+
+// callPost files one journal entry.
+func callPost(arguments json.RawMessage, socket string) map[string]any {
+	var args postToolArguments
+	if err := decodeArguments(arguments, &args); err != nil {
+		return toolError("malformed tool call")
+	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return toolError("cannot determine the working directory")
 	}
-	req := hooks.JournalPostRequest{
-		Cwd:   cwd,
-		Kind:  p.Arguments.Kind,
-		Text:  p.Arguments.Text,
-		Files: p.Arguments.Files,
-	}
+	req := hooks.JournalPostRequest{Cwd: cwd, Kind: args.Kind, Text: args.Text, Files: args.Files}
 	if oversizedRequest(req) {
 		return toolError("entry too large — shorten text/files")
 	}
@@ -126,10 +142,19 @@ func callTool(params json.RawMessage, socket string) map[string]any {
 	return toolResult("posted to the group journal", false)
 }
 
+// decodeArguments unmarshals a call's arguments into dst. Absent arguments
+// leave dst zero, so the server — not a decode error — says what is missing.
+func decodeArguments(arguments json.RawMessage, dst any) error {
+	if len(arguments) == 0 {
+		return nil
+	}
+	return json.Unmarshal(arguments, dst)
+}
+
 // oversizedRequest reports whether req would exceed what the hooks server can
 // read as one line. A request that fails to marshal counts as oversized: it
 // cannot be sent either, and the send would report the wrong reason.
-func oversizedRequest(req hooks.JournalPostRequest) bool {
+func oversizedRequest(req any) bool {
 	buf, err := json.Marshal(req)
 	return err != nil || len(buf) > maxRequestBytes
 }

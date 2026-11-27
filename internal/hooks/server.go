@@ -33,10 +33,11 @@ const connReadTimeout = 5 * time.Second
 // Server listens on a Unix socket for JSON lines written by Claude Code
 // hooks. Protocol: one JSON object per connection, newline-terminated; the
 // server closes the connection after handling the line, which also signals nc
-// to exit. Three shapes share the socket, told apart by the "type" field:
+// to exit. Four shapes share the socket, told apart by the "type" field:
 // an activity event (no "type") is dispatched to the onEvent callback, and a
-// "journal_pull" (journal_pull.go) or "journal_post" (journal_post.go) request
-// is answered with one response line on the same connection.
+// "journal_pull" (journal_pull.go), "journal_post" (journal_post.go) or
+// "journal_search" (journal_search.go) request is answered with one response
+// line on the same connection.
 type Server struct {
 	listener net.Listener
 	onEvent  func(HookEvent)
@@ -46,6 +47,9 @@ type Server struct {
 	// journalPoster answers journal_post requests (journal_post.go); nil until
 	// SetJournalPoster is called, which must happen before Run.
 	journalPoster func(JournalPostRequest) JournalPostResponse
+	// journalSearcher answers journal_search requests (journal_search.go); nil
+	// until SetJournalSearcher is called, which must happen before Run.
+	journalSearcher func(JournalSearchRequest) JournalSearchResponse
 }
 
 // NewServer creates the hooks socket listener. A leftover socket file from an
@@ -120,6 +124,9 @@ func (s *Server) handleConn(conn net.Conn) {
 		return
 	case RequestJournalPost:
 		s.handleJournalPost(conn, []byte(line))
+		return
+	case RequestJournalSearch:
+		s.handleJournalSearch(conn, []byte(line))
 		return
 	}
 	if raw.Event == "" || raw.Session == "" {

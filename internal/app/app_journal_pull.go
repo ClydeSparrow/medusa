@@ -28,10 +28,11 @@ const (
 )
 
 // journalPostHint tells a starting session that the journal is writable and
-// how. It rides on the start digest only: a delta lands on every prompt for the
+// searchable, and how. It rides on the start digest only: a delta lands on every prompt for the
 // rest of the session, and repeating the hint there would read as a standing
 // instruction to post rather than a one-time orientation.
-const journalPostHint = "(post decisions with the medusa post tool — kinds: decision, contract, heads-up)"
+const journalPostHint = "(post decisions with the medusa post tool — kinds: decision, contract, heads-up; " +
+	"look up older entries with the medusa search tool)"
 
 // newJournalPuller builds the callback the hooks server invokes for
 // journal_pull requests. It runs on socket connection goroutines, so it may

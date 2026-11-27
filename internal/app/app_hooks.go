@@ -67,9 +67,10 @@ func (a *App) initHooksServer() {
 		logging.Warn("Hooks socket server disabled: %v", err)
 		return
 	}
-	// Set before Run: both callbacks are read from connection goroutines.
+	// Set before Run: the callbacks are read from connection goroutines.
 	srv.SetJournalPuller(newJournalPuller(a.workspaces, a.journal, a.journalCursors))
 	srv.SetJournalPoster(newJournalPoster(a.workspaces, a.journal))
+	srv.SetJournalSearcher(newJournalSearcher(a.workspaces, a.journal))
 	a.hooksServer = srv
 	a.supervisor.Start("hooks.server", srv.Run, supervisor.WithBackoff(500*time.Millisecond))
 }
