@@ -1,5 +1,5 @@
 // Package mrmonitor renders the full-screen MR & CI monitor: one line per
-// repo of every live workspace, worst state first. It is a pure view over the
+// related MR, grouped by workspace then repo, worst workspace first. It is a pure view over the
 // App's MR-status cache; the App acts on the returned Action.
 package mrmonitor
 
@@ -20,10 +20,13 @@ const (
 	ActionSendJob
 	ActionOpenMR
 	ActionRefresh
+	ActionPinMR
+	ActionUnpinMR
 )
 
 // Action is the result of one key press. WorkspaceID and Repo name the
-// selected line; Checks is its cached status (nil for a repo with no entry).
+// selected line; Checks is its cached MR status (nil for a repo with no
+// entry).
 type Action struct {
 	Kind        ActionKind
 	WorkspaceID string
@@ -31,10 +34,11 @@ type Action struct {
 	Checks      *git.RepoChecks
 }
 
-// RepoStatus is one repo of a workspace and its cached status, if any.
+// RepoStatus is one repo of a workspace and its cached MRs in display
+// order. No entries means the repo was not polled yet.
 type RepoStatus struct {
-	Name   string
-	Checks *git.RepoChecks
+	Name string
+	MRs  []git.RepoChecks
 }
 
 // Workspace is one live workspace in dashboard order.
@@ -44,46 +48,72 @@ type Workspace struct {
 	Repos []RepoStatus
 }
 
-// Line is one rendered row: a repo, led by its workspace name on the first.
+// Line is one rendered row: one MR (or a repo without one), led by its
+// workspace name on the workspace's first line and its repo name on the
+// repo's first.
 type Line struct {
 	WorkspaceID   string
 	WorkspaceName string
 	FirstOfGroup  bool
-	Repo          RepoStatus
+	FirstOfRepo   bool
+	Repo          string
+	Checks        *git.RepoChecks
+}
+
+// IID is the line's MR number, or 0.
+func (l Line) IID() int {
+	if l.Checks == nil || l.Checks.MR == nil {
+		return 0
+	}
+	return l.Checks.MR.IID
 }
 
 // stateRank orders the monitor: failed, running, unknown, passed, MR without
-// a pipeline, then no MR.
+// a pipeline, merged or closed pin, then no MR.
 var stateRank = map[git.CheckState]int{
 	git.CheckFailed: 0, git.CheckRunning: 1, git.CheckUnknown: 2,
-	git.CheckPassed: 3, git.CheckNoPipeline: 4, git.CheckNoMR: 5,
-}
-
-func repoRank(r RepoStatus) int {
-	if r.Checks == nil {
-		return stateRank[git.CheckNoMR]
-	}
-	return stateRank[r.Checks.State]
+	git.CheckPassed: 3, git.CheckNoPipeline: 4, git.CheckMRClosed: 5, git.CheckNoMR: 6,
 }
 
 func workspaceRank(ws Workspace) int {
 	rank := stateRank[git.CheckNoMR]
 	for _, r := range ws.Repos {
-		rank = min(rank, repoRank(r))
+		for _, mr := range r.MRs {
+			rank = min(rank, stateRank[mr.State])
+		}
 	}
 	return rank
 }
 
-// BuildLines sorts workspaces by their worst repo, keeping dashboard order
-// within a state, and lists each workspace's repos in repo order.
+// BuildLines sorts workspaces by their worst MR, keeping dashboard order
+// within a state, and lists each workspace's repos in repo order with their
+// MRs in the order given.
 func BuildLines(workspaces []Workspace) []Line {
 	sorted := append([]Workspace(nil), workspaces...)
 	sort.SliceStable(sorted, func(i, j int) bool { return workspaceRank(sorted[i]) < workspaceRank(sorted[j]) })
 	var lines []Line
 	for _, ws := range sorted {
-		for i, r := range ws.Repos {
-			lines = append(lines, Line{WorkspaceID: ws.ID, WorkspaceName: ws.Name, FirstOfGroup: i == 0, Repo: r})
+		first := len(lines)
+		for _, r := range ws.Repos {
+			lines = append(lines, repoLines(ws, r)...)
 		}
+		if len(lines) > first {
+			lines[first].FirstOfGroup = true
+		}
+	}
+	return lines
+}
+
+func repoLines(ws Workspace, r RepoStatus) []Line {
+	line := Line{WorkspaceID: ws.ID, WorkspaceName: ws.Name, FirstOfRepo: true, Repo: r.Name}
+	if len(r.MRs) == 0 {
+		return []Line{line}
+	}
+	lines := make([]Line, 0, len(r.MRs))
+	for i := range r.MRs {
+		line.Checks = &r.MRs[i]
+		lines = append(lines, line)
+		line.FirstOfRepo = false
 	}
 	return lines
 }
@@ -121,8 +151,8 @@ func (m *Model) SetShowKeymapHints(show bool) { m.showKeymapHints = show }
 // SetRefreshing marks a pass in flight.
 func (m *Model) SetRefreshing(refreshing bool) { m.refreshing = refreshing }
 
-// SetData replaces the lines, keeping the cursor on the same workspace and
-// repo when it is still listed.
+// SetData replaces the lines, keeping the cursor on the same workspace, repo
+// and MR when it is still listed.
 func (m *Model) SetData(workspaces []Workspace, polledAt time.Time) {
 	var selected Line
 	if m.cursor < len(m.lines) {
@@ -131,7 +161,7 @@ func (m *Model) SetData(workspaces []Workspace, polledAt time.Time) {
 	m.lines, m.polledAt = BuildLines(workspaces), polledAt
 	m.cursor = clamp(m.cursor, len(m.lines))
 	for i, l := range m.lines {
-		if l.WorkspaceID == selected.WorkspaceID && l.Repo.Name == selected.Repo.Name {
+		if l.WorkspaceID == selected.WorkspaceID && l.Repo == selected.Repo && l.IID() == selected.IID() {
 			m.cursor = i
 			return
 		}

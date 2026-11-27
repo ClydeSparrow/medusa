@@ -20,8 +20,9 @@ func readGlabFixture(t *testing.T, name string) []byte {
 	return raw
 }
 
-// stubGlabRunner answers each glab subcommand ("mr list", "ci get", ...) with
-// canned output or an error.
+// stubGlabRunner answers each glab call with canned output or an error. A
+// call is matched by its subcommand plus first argument ("mr list
+// --author=@me", "mr view 7"), falling back to the subcommand alone ("ci get").
 type glabAnswer struct {
 	out []byte
 	err error
@@ -31,7 +32,10 @@ func stubGlabRunner(t *testing.T, answers map[string]glabAnswer) {
 	t.Helper()
 	original := runGlab
 	runGlab = func(_ string, args []string) ([]byte, error) {
-		answer, ok := answers[args[0]+" "+args[1]]
+		answer, ok := answers[strings.Join(args[:3], " ")]
+		if !ok {
+			answer, ok = answers[args[0]+" "+args[1]]
+		}
 		if !ok {
 			t.Fatalf("unexpected glab call %v", args)
 		}
@@ -49,6 +53,8 @@ func TestShouldBuildGlabCheckArgsKnownToGlab(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		glabOpenMRArgs("feature"),
+		glabAuthoredMRsArgs(),
+		glabMRViewArgs(3629),
 		glabPipelineArgs("feature"),
 		glabThreadsArgs(1834),
 		glabTraceArgs(42, "feature"),
@@ -68,9 +74,13 @@ func TestShouldBuildGlabCheckArgsKnownToGlab(t *testing.T) {
 
 // Breaks if the JSON shapes medusa reads drift from what glab prints.
 func TestShouldParseCapturedGlabOutput(t *testing.T) {
-	mr, err := ParseOpenMR(readGlabFixture(t, "mr_list.json"))
-	if err != nil || mr == nil || mr.IID != 1834 || mr.Title == "" || !strings.HasSuffix(mr.WebURL, "/1834") {
-		t.Fatalf("mr = %+v, err = %v", mr, err)
+	mrs, err := ParseMRList(readGlabFixture(t, "mr_list.json"))
+	if err != nil || len(mrs) != 1 || mrs[0].IID != 1834 || mrs[0].Title == "" || !strings.HasSuffix(mrs[0].WebURL, "/1834") || !mrs[0].Open() {
+		t.Fatalf("mrs = %+v, err = %v", mrs, err)
+	}
+	authored, err := ParseMRList(readGlabFixture(t, "mr_list_author.json"))
+	if err != nil || len(authored) != 3 || authored[2].SourceBranch != "PE-100" || authored[2].TargetBranch != "PE-90" {
+		t.Fatalf("authored = %+v, err = %v", authored, err)
 	}
 
 	pipeline, err := ParsePipeline(readGlabFixture(t, "ci_get.json"))
@@ -110,19 +120,22 @@ func TestShouldCleanJobTraceTail(t *testing.T) {
 // failed lookup.
 func TestShouldReportFailedGlabCallAsUnknown(t *testing.T) {
 	mrList := glabAnswer{out: readGlabFixture(t, "mr_list.json")}
+	none := glabAnswer{out: []byte("[]")}
 	cases := []struct {
 		name           string
 		answers        map[string]glabAnswer
 		expectedOutput CheckState
 	}{
-		{"mr list fails", map[string]glabAnswer{"mr list": {err: errors.New("401 Unauthorized")}}, CheckUnknown},
-		{"ci get fails", map[string]glabAnswer{"mr list": mrList, "ci get": {err: errors.New("timeout")}}, CheckUnknown},
-		{"no pipeline yet", map[string]glabAnswer{"mr list": mrList, "ci get": {err: errors.New("exit status 1: No pipeline found.")}}, CheckNoPipeline},
+		{"mr list fails", map[string]glabAnswer{"mr list --author=@me": {err: errors.New("401 Unauthorized")}}, CheckUnknown},
+		{"ci get fails", map[string]glabAnswer{"mr list --author=@me": mrList, "ci get": {err: errors.New("timeout")}}, CheckUnknown},
+		{"no pipeline yet", map[string]glabAnswer{"mr list --author=@me": mrList, "ci get": {err: errors.New("exit status 1: No pipeline found.")}}, CheckNoPipeline},
+		{"fallback lookup fails", map[string]glabAnswer{"mr list --author=@me": none, "mr list --source-branch=feature": {err: errors.New("timeout")}}, CheckUnknown},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			stubGlabRunner(t, tc.answers)
-			rc := FetchRepoChecks("repo", t.TempDir(), "feature", false)
+			q := RelatedQuery{Branch: "feature", DefaultBranch: "main", FallbackLookup: true}
+			rc := NewRepoMRSource(t.TempDir()).FetchRelatedChecks("repo", t.TempDir(), q, false)[0]
 			if rc.State != tc.expectedOutput || (rc.State == CheckUnknown) != (rc.Err != nil) {
 				t.Fatalf("state=%v err=%v, want %v", rc.State, rc.Err, tc.expectedOutput)
 			}

@@ -1,0 +1,32 @@
+[
+  {
+    "iid": 3852,
+    "title": "Scrubbed draft",
+    "web_url": "https://gitlab.example.com/group/service/-/merge_requests/3852",
+    "state": "opened",
+    "draft": true,
+    "source_branch": "no-ticket-playground",
+    "target_branch": "master",
+    "author": {"username": "author-a"}
+  },
+  {
+    "iid": 3708,
+    "title": "Scrubbed rule validation",
+    "web_url": "https://gitlab.example.com/group/service/-/merge_requests/3708",
+    "state": "opened",
+    "draft": false,
+    "source_branch": "PE-200-rule-validation",
+    "target_branch": "master",
+    "author": {"username": "author-a"}
+  },
+  {
+    "iid": 3629,
+    "title": "Scrubbed stacked change",
+    "web_url": "https://gitlab.example.com/group/service/-/merge_requests/3629",
+    "state": "opened",
+    "draft": false,
+    "source_branch": "PE-100",
+    "target_branch": "PE-90",
+    "author": {"username": "author-a"}
+  }
+]

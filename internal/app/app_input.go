@@ -49,6 +49,8 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, a.safeCmd(a.handleDialogResult(result))
 		case DialogJournalPost:
 			return a, a.safeCmd(a.handleJournalPostResult(result))
+		case DialogPinMR:
+			return a, a.safeCmd(a.handlePinMRResult(result))
 		}
 		// If not an App-level dialog, let it fall through to components
 		// Currently only Center uses custom dialogs

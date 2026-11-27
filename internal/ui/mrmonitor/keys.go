@@ -33,6 +33,10 @@ func (m *Model) Update(msg tea.KeyPressMsg) Action {
 	case "r":
 		m.refreshing = true
 		return Action{Kind: ActionRefresh}
+	case "a":
+		return m.selectedAction(ActionPinMR)
+	case "x":
+		return m.unpin()
 	}
 	return Action{}
 }
@@ -42,13 +46,22 @@ func (m *Model) selectedAction(kind ActionKind) Action {
 	if !ok {
 		return Action{}
 	}
-	return Action{Kind: kind, WorkspaceID: line.WorkspaceID, Repo: line.Repo.Name, Checks: line.Repo.Checks}
+	return Action{Kind: kind, WorkspaceID: line.WorkspaceID, Repo: line.Repo, Checks: line.Checks}
+}
+
+func (m *Model) unpin() Action {
+	action := m.selectedAction(ActionUnpinMR)
+	if action.Checks == nil || action.Checks.MR == nil || action.Checks.Relations&git.RelPinned == 0 {
+		m.note = "Only a pinned MR can be unpinned"
+		return Action{}
+	}
+	return action
 }
 
 func (m *Model) sendJob() Action {
 	action := m.selectedAction(ActionSendJob)
 	if action.Checks == nil || action.Checks.State != git.CheckFailed {
-		m.note = "Select a repo whose pipeline failed"
+		m.note = "Select an MR whose pipeline failed"
 		return Action{}
 	}
 	return action
@@ -57,7 +70,7 @@ func (m *Model) sendJob() Action {
 func (m *Model) openMR() Action {
 	action := m.selectedAction(ActionOpenMR)
 	if action.Checks == nil || action.Checks.MR == nil || action.Checks.MR.WebURL == "" {
-		m.note = "No open MR for this repo"
+		m.note = "No MR on this line"
 		return Action{}
 	}
 	return action

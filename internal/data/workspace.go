@@ -116,6 +116,10 @@ type Workspace struct {
 	// workspace rather than in a config map because the workspace ID is derived
 	// from its root path, which a rename changes.
 	Order int `json:"order,omitempty"`
+	// PinnedMRs lists MR iids the user pinned to the workspace, keyed by repo
+	// name, so the MR & CI monitor shows them whatever their branch. Absent in
+	// older records, which read as no pins.
+	PinnedMRs map[string][]int `json:"pinned_mrs,omitempty"`
 
 	// Lifecycle
 	Status        WorkspaceStatus `json:"status"`

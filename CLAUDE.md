@@ -543,10 +543,13 @@ MR & CI monitor (below). In `routeOverlayInput` the checks overlay comes
 before the monitor, because the monitor opens the overlay on top of itself.
 
 **Data source is the glab CLI**, run in each repo's worktree
-(`internal/git/glab_checks_fetch.go`): `mr list --source-branch=<b>` (the open
-MR), `ci get --branch=<b> --with-job-details` (pipeline and jobs), `mr view <iid>
---unresolved` (threads, bodies included, under `Discussions`) and `ci trace
-<job> --branch=<b>` (job log), all with `--output=json` except the trace. The
+(`internal/git/glab_checks_fetch.go`, `glab_repo_source.go`): `mr list
+--author=@me --per-page=100` (the user's open MRs, one call per source repo per
+pass), `mr list --source-branch=<b>` (fallbacks below), `mr view <iid>` (a pin
+missing from the author list), `ci get --branch=<b> --with-job-details`
+(pipeline and jobs, per MR source branch), `mr view <iid> --unresolved`
+(threads, bodies included, under `Discussions`) and `ci trace <job>
+--branch=<b>` (job log), all with `--output=json` except the trace. The
 argument lists come only from the `glab*Args` builders, and
 `TestShouldBuildGlabCheckArgsKnownToGlab` checks every flag against the real
 `glab <cmd> --help`, because the stubbed runner cannot see a wrong flag. The
@@ -554,33 +557,68 @@ JSON fixtures in `internal/git/testdata/glab` were captured from glab 1.102.0
 and scrubbed. `ci get` exits 1 with "No pipeline found" for an MR whose pipeline
 does not exist yet; that reads as no pipeline, not as a failure.
 
+**A workspace repo lists every related MR**, not only the one from its branch
+(`git.CollectRelated`, `internal/git/glab_related.go`). The set is the union of:
+(1) **branch** — source branch is the workspace branch; when the author list
+has none and the branch has an upstream, one `--source-branch` lookup finds an
+MR someone else opened from it; (2) **name** — the workspace name is exactly a
+ticket key (`git.TicketKeyOf`, `^[A-Z][A-Z0-9]+-\d+$`) and the source branch is
+that key followed by `-` or `_` (`PE-4140` never claims `PE-41406`; free-text
+names get no name matching); (3) **stack closure** — repeated until nothing is
+added, at most `maxStackDepth` (10) steps: authored MRs targeting a listed MR's
+source branch, and the MR whose source branch is a listed MR's target (unless
+that is the repo default branch, `git.GetBaseBranch`). A base not in the author
+list costs one `--source-branch` lookup for a colleague's MR; none at all flags
+the stacked MR "base has no open MR — merged or deleted? retarget"; (4) **pins**
+— `data.Workspace.PinnedMRs` (`pinned_mrs`, repo name → iids, on the workspace
+record; absent in older records). A merged or closed pin shows as such
+(`CheckMRClosed`, no pipeline call) until unpinned. Order within a repo: branch
+MR, stack base→top, name matches, pins. Each MR becomes one `git.RepoChecks`
+whose `Branch` is the MR's source branch, with `Relations`/`BaseMissing` for
+the labels (`RepoChecks.Labels`). Lookups, pipelines and threads are memoised
+per repo within a pass (`git.RepoMRSource`, shared through `mrPass` in
+`app_mr_pass.go`), so an MR shown under two workspaces costs its calls once.
+Calls per pass, for N workspaces on one repo each with its own authored MR:
+before 2N (`mr list` + `ci get` each), now N+1; add one per related MR's
+pipeline, per colleague base, per pin outside the author list, and per
+fallback for a pushed branch with no authored MR. The count is logged at debug
+level ("MR status: n glab calls for m workspaces").
+
 **Polling** is a sibling of the merge poll (`app_mr_status.go`): first pass 10 s
 after start, then every `mergePollInterval`, with the same candidate rules
-(`pollableBranch`) plus one per repo: a branch with no upstream is skipped. A
+(`pollableBranch`); a branch with no upstream skips only the `--source-branch`
+fallback, since name matches and pins still apply. A
 pass runs in a `tea.Cmd`, at most one at a time, and returns results keyed by
 `data.WorkspaceID`, re-resolved on arrival, into `mrChecksState.cache` with the
 arrival time in `polledAt`. The cache is replaced whole, so a closed MR drops
 out; a checks-overlay load overwrites its one workspace's entry. Without glab on
 `$PATH` there is no pass and the cache stays empty.
 
-**A failed glab call shows `?`, never an older green.** Any error in the MR,
-pipeline or thread lookup makes that repo `CheckUnknown`, and an unrecognised
-pipeline status maps to unknown too.
+**A failed glab call shows `?`, never an older green.** A failed author list
+or branch fallback makes the repo `CheckUnknown`; a failed pipeline, thread,
+pin or stack-base lookup makes that MR unknown; an unrecognised pipeline status
+maps to unknown too.
 
 **MR & CI monitor** (`internal/ui/mrmonitor`, `app_mr_monitor.go`): `Ctrl-a M`
-or the `[MR]` toolbar button. One line per repo of every live workspace
-(archived and orphaned left out; `dashboard.LiveWorkspaces` gives sidebar order
-and shares `groupSections` with `rebuildRows`). Workspaces sort by their worst
-repo — failed, running, `?`, passed, MR without pipeline, no MR — then by
-sidebar order. It reads only `mrChecksState.cache`; there is no second poll
-loop. A repo with no cache entry (no upstream, or not polled yet) shows no MR.
-The title says how old the cache is (`polledAt`). Keys: `j/k`, click selects,
-`Enter` opens the checks overlay limited to that workspace **and repo**
-(`checks.Overlay.OpenRepo`, filled from the cache at once, then reloaded),
-`s` opens the same overlay and runs its send-failed-job path, so the preview and
-paste-only rules are unchanged, `o` opens the MR, `r` runs a pass now (queued
-behind one in flight, `passQueued`), `esc`/`q` closes. The monitor swallows
-every key, click, wheel and paste while open.
+or the `[MR]` toolbar button. One line per related MR, grouped workspace →
+repo (a repo with none gets one `—` line), for every live workspace (archived
+and orphaned left out; `dashboard.LiveWorkspaces` gives sidebar order and
+shares `groupSections` with `rebuildRows`). Each line ends with its relation
+labels (`branch`, `name`, `stacked on <b>`, `stack base`, `pinned`). Workspaces
+sort by their worst MR — failed, running, `?`, passed, MR without pipeline,
+merged/closed pin, no MR — then by sidebar order. It reads only
+`mrChecksState.cache`; there is no second poll loop. The title says how old the
+cache is (`polledAt`). Keys: `j/k`, click selects, `Enter` opens the checks
+overlay limited to that workspace, repo **and MR** (`checks.Overlay.OpenMR`,
+filled from the cache at once, then reloaded), `s` opens the same overlay and
+runs its send-failed-job path, so the preview and paste-only rules are
+unchanged, `o` opens the MR, `a` opens the input "Pin MR to <ws> · <repo>: !"
+(`DialogPinMR`, `app_mr_pins.go`; target held as workspace ID + repo, result
+routed in `App.update`, then a pass runs), `x` on a pinned line unpins it at
+once (no confirm), `r` runs a pass now (queued behind one in flight,
+`passQueued`), `esc`/`q` closes. The monitor swallows every key, click, wheel
+and paste while open, and is drawn first in `composeOverlays`, so the pin
+dialog, checks overlay and toasts sit on top of it.
 
 **Extra glab calls only while the monitor is open.** The poller's `ci get
 --with-job-details` already carries the failed job and running progress. Thread

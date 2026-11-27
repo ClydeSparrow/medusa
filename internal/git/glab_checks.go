@@ -19,7 +19,13 @@ const (
 	// CheckUnknown means a glab call failed. It is never shown as green.
 	CheckUnknown
 	CheckFailed
+	// CheckMRClosed is a pinned MR that is merged or closed: no pipeline is
+	// fetched, the line stays until the user unpins it.
+	CheckMRClosed
 )
+
+// mrStateOpened is GitLab's state for an open MR.
+const mrStateOpened = "opened"
 
 // MergeRequest is the part of a `glab mr list -F json` entry medusa reads.
 type MergeRequest struct {
@@ -28,7 +34,13 @@ type MergeRequest struct {
 	WebURL string `json:"web_url"`
 	State  string `json:"state"`
 	Draft  bool   `json:"draft"`
+
+	SourceBranch string `json:"source_branch"`
+	TargetBranch string `json:"target_branch"`
 }
+
+// Open reports whether the MR is still open.
+func (mr MergeRequest) Open() bool { return mr.State == mrStateOpened }
 
 // Pipeline is the part of `glab ci get -d -F json` medusa reads.
 type Pipeline struct {
@@ -117,17 +129,22 @@ func (d Discussion) FirstLine() string {
 	return ""
 }
 
-// ParseOpenMR returns the first MR of `glab mr list -F json`, or nil when the
-// branch has none.
-func ParseOpenMR(raw []byte) (*MergeRequest, error) {
+// ParseMRList decodes `glab mr list -F json`.
+func ParseMRList(raw []byte) ([]MergeRequest, error) {
 	var mrs []MergeRequest
 	if err := json.Unmarshal(raw, &mrs); err != nil {
 		return nil, fmt.Errorf("glab mr list: %w", err)
 	}
-	if len(mrs) == 0 {
-		return nil, nil
+	return mrs, nil
+}
+
+// ParseMRView decodes `glab mr view <iid> -F json`.
+func ParseMRView(raw []byte) (*MergeRequest, error) {
+	var mr MergeRequest
+	if err := json.Unmarshal(raw, &mr); err != nil {
+		return nil, fmt.Errorf("glab mr view: %w", err)
 	}
-	return &mrs[0], nil
+	return &mr, nil
 }
 
 // ParsePipeline decodes `glab ci get -d -F json`.
@@ -189,14 +206,18 @@ func PipelineState(p *Pipeline) CheckState {
 	return CheckUnknown
 }
 
-// RepoChecks is one repo's MR, pipeline and (when asked for) open threads.
-// Err is set whenever State is CheckUnknown. ThreadsLoaded tells "no open
-// threads" apart from "threads not fetched".
+// RepoChecks is one related MR of a repo with its pipeline and (when asked
+// for) open threads, or the repo alone when it has no MR. Branch is the MR's
+// source branch, else the workspace branch. Err is set whenever State is
+// CheckUnknown. ThreadsLoaded tells "no open threads" apart from "threads not
+// fetched". Relations and BaseMissing say why the MR is listed.
 type RepoChecks struct {
 	Repo          string
 	Dir           string
 	Branch        string
 	MR            *MergeRequest
+	Relations     Relation
+	BaseMissing   bool
 	Pipeline      *Pipeline
 	Threads       []Discussion
 	ThreadsLoaded bool

@@ -63,6 +63,7 @@ type Overlay struct {
 
 	workspaceID, workspaceName string
 	repo                       string // "" shows every repo
+	mrIID                      int    // 0 shows every MR of the repo
 	loading                    bool
 	repos                      []git.RepoChecks
 	jobs                       []JobRef
@@ -89,15 +90,18 @@ func (o *Overlay) Open(workspaceID, workspaceName string) {
 	o.workspaceID, o.workspaceName = workspaceID, workspaceName
 }
 
-// OpenRepo shows the overlay for one repo of a workspace; loads that list
-// every repo are filtered down to it.
-func (o *Overlay) OpenRepo(workspaceID, workspaceName, repo string) {
+// OpenMR shows the overlay for one MR of a workspace repo; loads that list
+// every repo and MR are filtered down to it. iid 0 keeps every MR of repo.
+func (o *Overlay) OpenMR(workspaceID, workspaceName, repo string, iid int) {
 	o.Open(workspaceID, workspaceName)
-	o.repo = repo
+	o.repo, o.mrIID = repo, iid
 }
 
 // Repo returns the repo the overlay is limited to, or "".
 func (o *Overlay) Repo() string { return o.repo }
+
+// MRIID returns the MR the overlay is limited to, or 0.
+func (o *Overlay) MRIID() int { return o.mrIID }
 
 // SetRepos replaces the displayed data after a load or refresh.
 func (o *Overlay) SetRepos(repos []git.RepoChecks) {
@@ -123,7 +127,7 @@ func (o *Overlay) shownRepos(repos []git.RepoChecks) []git.RepoChecks {
 	}
 	var shown []git.RepoChecks
 	for _, r := range repos {
-		if r.Repo == o.repo {
+		if r.Repo == o.repo && (o.mrIID == 0 || r.MR != nil && r.MR.IID == o.mrIID) {
 			shown = append(shown, r)
 		}
 	}
