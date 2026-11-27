@@ -113,6 +113,14 @@ func (a *App) composeOverlays(canvas *lipgloss.Canvas) {
 		canvas.Compose(journalDrawable)
 	}
 
+	// MR & CI checks overlay
+	if a.checksOverlayVisible() {
+		checksView := a.mrChecks.overlay.View()
+		checksWidth, checksHeight := viewDimensions(checksView)
+		x, y := a.centeredPosition(checksWidth, checksHeight)
+		canvas.Compose(compositor.NewStringDrawable(checksView, x, y))
+	}
+
 	// Help overlay (centered like settings dialog)
 	if a.helpOverlay.Visible() {
 		helpView := a.helpOverlay.View()

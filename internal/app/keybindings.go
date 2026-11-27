@@ -25,6 +25,7 @@ type KeyMap struct {
 	Help           key.Binding
 	Monitor        key.Binding
 	GlobalPerms    key.Binding
+	Checks         key.Binding
 
 	// Dashboard
 	Enter        key.Binding
@@ -120,6 +121,10 @@ func DefaultKeyMap() KeyMap {
 		GlobalPerms: key.NewBinding(
 			key.WithKeys("g"),
 			key.WithHelp("g", "global permissions"),
+		),
+		Checks: key.NewBinding(
+			key.WithKeys("C"),
+			key.WithHelp("C", "MR & CI checks"),
 		),
 
 		// Dashboard

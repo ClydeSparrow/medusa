@@ -9,6 +9,7 @@ import (
 	"github.com/Skowt/medusa/internal/data"
 	"github.com/Skowt/medusa/internal/git"
 	"github.com/Skowt/medusa/internal/logging"
+	"github.com/Skowt/medusa/internal/ui/checks"
 	"github.com/Skowt/medusa/internal/ui/common"
 	"github.com/Skowt/medusa/internal/ui/dashboard"
 )
@@ -20,6 +21,9 @@ const mrStatusFirstDelay = 10 * time.Second
 // mrChecksState is the App's MR/CI state (app_mr_status.go, app_checks*.go).
 type mrChecksState struct {
 	pollInFlight bool
+	overlay      *checks.Overlay
+	pending      pendingPaste
+	paster       agentPaster // nil means the center pane
 }
 
 // mrStatusTick triggers an MR/CI pass. Like mergePollTick it stays in app.

@@ -21,6 +21,9 @@ func (a *App) resizeOverlays() {
 	if a.journalOverlay != nil {
 		a.journalOverlay.SetSize(a.width, a.height)
 	}
+	if a.mrChecks.overlay != nil {
+		a.mrChecks.overlay.SetSize(a.width, a.height)
+	}
 }
 
 // routeOverlayInput sends msg to any visible overlay and returns handled=true
@@ -212,5 +215,26 @@ func (a *App) routeOverlayInput(msg tea.Msg, cmds *[]tea.Cmd) bool {
 		}
 	}
 
-	return false
+	return a.routeChecksOverlayInput(msg, cmds)
+}
+
+// routeChecksOverlayInput gives the checks overlay every key while it is up.
+// A click outside it closes it; wheel and paste are swallowed so they cannot
+// reach the agent behind it.
+func (a *App) routeChecksOverlayInput(msg tea.Msg, cmds *[]tea.Cmd) bool {
+	if !a.checksOverlayVisible() {
+		return false
+	}
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		*cmds = append(*cmds, a.handleChecksKey(msg))
+	case tea.MouseClickMsg:
+		if !a.checksOverlayContains(msg.X, msg.Y) {
+			a.mrChecks.overlay.Hide()
+		}
+	case tea.MouseWheelMsg, tea.PasteMsg:
+	default:
+		return false
+	}
+	return true
 }

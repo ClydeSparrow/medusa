@@ -107,6 +107,7 @@ func defaultHelpSections() []HelpSection {
 				{"a", "Create new agent tab"},
 				{"r", "Run script (dev server)"},
 				{"c", "Run a command (\"commands\" in config.json)"},
+				{"C", "MR & CI checks; send a job log or threads to the agent"},
 				{"x", "Close current tab"},
 				{"S", "Restart tab"},
 				{"n/p", "Next/prev tab"},

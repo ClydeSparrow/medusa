@@ -76,6 +76,10 @@ func (a *App) routeSystemMsg(msg tea.Msg, cmds *[]tea.Cmd) bool {
 		*cmds = append(*cmds, a.handleMRStatusTick()...)
 	case mrStatusResult:
 		a.handleMRStatusResult(msg)
+	case checksLoaded:
+		a.handleChecksLoaded(msg)
+	case checksTraceLoaded:
+		*cmds = append(*cmds, a.handleChecksTraceLoaded(msg))
 	case messages.WorkspaceMergedDetected:
 		if cmd := a.handleWorkspaceMergedDetected(msg); cmd != nil {
 			*cmds = append(*cmds, cmd)

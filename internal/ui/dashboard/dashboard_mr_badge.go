@@ -64,6 +64,18 @@ func (m *Model) SetMRBadges(badges map[string]MRBadge) {
 	m.mrBadges = badges
 }
 
+// UpdateMRBadge sets or (ok false) clears one workspace's badge.
+func (m *Model) UpdateMRBadge(wsID string, badge MRBadge, ok bool) {
+	if m.mrBadges == nil {
+		m.mrBadges = map[string]MRBadge{}
+	}
+	if !ok {
+		delete(m.mrBadges, wsID)
+		return
+	}
+	m.mrBadges[wsID] = badge
+}
+
 // mrBadgeText returns the badge for ws when it fits beside at least
 // minNameWidthWithBadge columns of name. nameChunks and the renderer both
 // call this, so the line count and the drawn row cannot disagree.
