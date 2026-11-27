@@ -28,8 +28,8 @@ func shortTempDir(t *testing.T) string {
 }
 
 // stubPostServer stands in for the Medusa hooks socket, answering every line
-// with resp and publishing what it was sent.
-func stubPostServer(t *testing.T, resp hooks.JournalPostResponse) (socket string, requests chan map[string]any) {
+// with resp and publishing what it was sent. resp is a post or search response.
+func stubPostServer(t *testing.T, resp any) (socket string, requests chan map[string]any) {
 	t.Helper()
 	socket = filepath.Join(shortTempDir(t), "medusa.sock")
 	ln, err := net.Listen("unix", socket)
@@ -133,19 +133,25 @@ func TestServeInitializeDefaultsProtocolVersion(t *testing.T) {
 	}
 }
 
+// listedTool returns the advertised tool called name.
+func listedTool(t *testing.T, name string) map[string]any {
+	t.Helper()
+	responses := runServer(t, "/nonexistent.sock", `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	tools, _ := resultOf(t, single(t, responses))["tools"].([]any)
+	for _, entry := range tools {
+		if tool, _ := entry.(map[string]any); tool["name"] == name {
+			return tool
+		}
+	}
+	t.Fatalf("tools/list has no %q tool: %+v", name, tools)
+	return nil
+}
+
 // TestServeToolsListDescribesPostTool verifies the advertised schema carries
 // the kind enum, which is the only thing telling an agent which kinds exist.
 func TestServeToolsListDescribesPostTool(t *testing.T) {
-	responses := runServer(t, "/nonexistent.sock", `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	tool := listedTool(t, postToolName)
 
-	tools, _ := resultOf(t, single(t, responses))["tools"].([]any)
-	if len(tools) != 1 {
-		t.Fatalf("tools = %d, want 1", len(tools))
-	}
-	tool, _ := tools[0].(map[string]any)
-	if tool["name"] != postToolName {
-		t.Errorf("name = %v, want %q", tool["name"], postToolName)
-	}
 	if !strings.Contains(tool["description"].(string), "shared journal") {
 		t.Errorf("description = %v", tool["description"])
 	}

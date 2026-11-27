@@ -1,11 +1,12 @@
-// medusa-mcp is a stdio MCP server giving an agent one tool, `post`, for
-// filing an entry in its workspace group's shared journal.
+// medusa-mcp is a stdio MCP server giving an agent two tools over its
+// workspace group's shared journal: `post` files an entry, `search` reads them.
 //
-// It is a bridge, not a store: every call becomes one journal_post request on
-// the Medusa hooks socket, and Medusa derives the workspace, group and ticket
-// from the working directory the bridge was spawned in. Claude Code starts one
-// per session via `--mcp-config` and spawns it in the project directory, which
-// is what makes that cwd the workspace identity — see callTool.
+// It is a bridge, not a store: every call becomes one journal_post or
+// journal_search request on the Medusa hooks socket, and Medusa derives the
+// workspace, group and ticket from the working directory the bridge was
+// spawned in. Claude Code starts one per session via `--mcp-config` and spawns
+// it in the project directory, which is what makes that cwd the workspace
+// identity — see postToolArguments.
 //
 // The protocol is newline-delimited JSON-RPC 2.0 (no Content-Length framing).
 // Nothing but protocol may reach stdout: a stray line there desynchronizes the

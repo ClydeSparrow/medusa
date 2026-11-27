@@ -368,6 +368,18 @@ paths move between installs; a missing `medusa-mcp` writes nothing) and
 **`--strict-mcp-config` is deliberately absent** — `--mcp-config` is additive,
 so the user's own MCP servers survive.
 
+The bridge also exposes **`search`**, a read-only `journal_search` request on
+the same socket (`app_journal_search.go`), because the push only carries recent
+entries and agents had taken to grepping the journal files. The group comes from
+cwd through the same `resolveJournalWorkspace` as `post`, so a session searches
+**its own group only**. Keywords are case-insensitive and ANDed over text,
+ticket and workspace name; `kind` accepts every kind, **including system** (the
+push hides lifecycle entries, search does not); `since` takes a date or RFC3339;
+`limit` is 10 by default, 30 at most. The whole reply is capped at
+`maxSearchReplyBytes` (8 KiB), since the entry limit alone does not bound bytes,
+and a search with no query, kind or since is refused rather than dumping the
+journal. It moves no cursor and spends no rate budget.
+
 Journal text is a **trusted input channel**: it lands verbatim in every
 session's context, so whoever can write an entry can steer those agents. That
 is by design, and it is why the agent path above is narrow — derived identity,

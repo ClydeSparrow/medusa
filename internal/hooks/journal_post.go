@@ -41,18 +41,19 @@ func (s *Server) SetJournalPoster(poster func(JournalPostRequest) JournalPostRes
 func (s *Server) handleJournalPost(conn net.Conn, line []byte) {
 	var req JournalPostRequest
 	if err := json.Unmarshal(line, &req); err != nil {
-		writeJournalPost(conn, JournalPostResponse{Error: "malformed request"})
+		writeResponseLine(conn, JournalPostResponse{Error: "malformed request"})
 		return
 	}
 	if s.journalPoster == nil {
-		writeJournalPost(conn, JournalPostResponse{Error: "journal unavailable"})
+		writeResponseLine(conn, JournalPostResponse{Error: "journal unavailable"})
 		return
 	}
-	writeJournalPost(conn, s.journalPoster(req))
+	writeResponseLine(conn, s.journalPoster(req))
 }
 
-// writeJournalPost writes one response line.
-func writeJournalPost(conn net.Conn, resp JournalPostResponse) {
+// writeResponseLine writes one JSON response line, the reply shape every
+// request type on the socket shares.
+func writeResponseLine(conn net.Conn, resp any) {
 	buf, err := json.Marshal(resp)
 	if err != nil {
 		return
