@@ -49,10 +49,13 @@ type mrRepo struct {
 	pins                   []int
 }
 
+// owners is every workspace's directories, for rule 5's innermost-root
+// ownership of worktrees.
 type mrCandidate struct {
 	id        data.WorkspaceID
 	ticketKey string
 	repos     []mrRepo
+	owners    []rootOwner
 }
 
 // startMRStatusPoller schedules the next pass. Without glab the feature stays
@@ -77,16 +80,17 @@ func (a *App) handleMRStatusTick() []tea.Cmd {
 // mrCandidates lists every pollable workspace with one entry per repo.
 func (a *App) mrCandidates() []mrCandidate {
 	var candidates []mrCandidate
+	owners := a.rootOwners()
 	for _, ws := range a.allWorkspaces {
 		if pollableBranch(ws) {
-			candidates = append(candidates, newMRCandidate(ws))
+			candidates = append(candidates, newMRCandidate(ws, owners))
 		}
 	}
 	return candidates
 }
 
-func newMRCandidate(ws *data.Workspace) mrCandidate {
-	return mrCandidate{id: ws.ID(), ticketKey: git.TicketKeyOf(ws.Name), repos: workspaceMRRepos(ws)}
+func newMRCandidate(ws *data.Workspace, owners []rootOwner) mrCandidate {
+	return mrCandidate{id: ws.ID(), ticketKey: git.TicketKeyOf(ws.Name), repos: workspaceMRRepos(ws), owners: owners}
 }
 
 // workspaceMRRepos pairs each worktree with its repo's name and pins. glab

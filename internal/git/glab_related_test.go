@@ -38,7 +38,7 @@ func openMR(iid int, source, target string) MergeRequest {
 func summary(related []RelatedMR) string {
 	parts := make([]string, 0, len(related))
 	for _, r := range related {
-		rc := RepoChecks{MR: &r.MR, Relations: r.Relations, BaseMissing: r.BaseMissing}
+		rc := RepoChecks{MR: &r.MR, Relations: r.Relations, Checkouts: r.Checkouts, BaseMissing: r.BaseMissing}
 		parts = append(parts, fmt.Sprintf("%d:%s", r.MR.IID, strings.Join(rc.Labels(), "+")))
 	}
 	return strings.Join(parts, " ")
