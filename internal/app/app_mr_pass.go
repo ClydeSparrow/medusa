@@ -10,6 +10,7 @@ import (
 // workspaces use it.
 type mrPass struct {
 	withThreads bool
+	owners      []rootOwner // normalised once; every candidate shares them
 	repos       map[string]*passRepo
 	order       []string
 }
@@ -17,6 +18,7 @@ type mrPass struct {
 type passRepo struct {
 	src           *git.RepoMRSource
 	defaultBranch string
+	worktrees     []git.Worktree
 }
 
 func newMRPass(withThreads bool) *mrPass {
@@ -33,21 +35,30 @@ func (p *mrPass) repo(r mrRepo) *passRepo {
 	if err != nil {
 		logging.Debug("MR status: default branch of %s: %v", r.name, err)
 	}
-	pr := &passRepo{src: git.NewRepoMRSource(r.dir), defaultBranch: defaultBranch}
+	worktrees, err := git.ListWorktrees(r.dir)
+	if err != nil {
+		logging.Debug("MR status: worktrees of %s: %v", r.name, err)
+	}
+	pr := &passRepo{src: git.NewRepoMRSource(r.dir), defaultBranch: defaultBranch, worktrees: worktrees}
 	p.repos[r.key] = pr
 	p.order = append(p.order, r.key)
 	return pr
 }
 
-// workspace lists the related MRs of every repo of one workspace. The
-// branch's own `--source-branch` fallback runs only for a pushed branch.
+// workspace lists the related MRs of every repo of one workspace. A
+// branch's `--source-branch` fallback runs only for a pushed branch.
 func (p *mrPass) workspace(c mrCandidate) []git.RepoChecks {
 	var checks []git.RepoChecks
+	if p.owners == nil {
+		p.owners = normalizeOwners(c.owners)
+	}
 	for _, r := range c.repos {
 		pr := p.repo(r)
+		pushed := func(branch string) bool { return git.HasUpstream(r.dir, branch) }
 		q := git.RelatedQuery{
 			Branch: r.branch, TicketKey: c.ticketKey, DefaultBranch: pr.defaultBranch,
-			Pins: r.pins, FallbackLookup: git.HasUpstream(r.dir, r.branch),
+			Pins: r.pins, FallbackLookup: pushed(r.branch),
+			Checkouts: worktreeCheckouts(r, c.id, pr.worktrees, p.owners, pushed),
 		}
 		for _, rc := range pr.src.FetchRelatedChecks(r.name, r.dir, q, p.withThreads) {
 			if rc.Err != nil {

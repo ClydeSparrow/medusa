@@ -572,8 +572,22 @@ list costs one `--source-branch` lookup for a colleague's MR; none at all flags
 the stacked MR "base has no open MR — merged or deleted? retarget"; (4) **pins**
 — `data.Workspace.PinnedMRs` (`pinned_mrs`, repo name → iids, on the workspace
 record; absent in older records). A merged or closed pin shows as such
-(`CheckMRClosed`, no pipeline call) until unpinned. Order within a repo: branch
-MR, stack base→top, name matches, pins. Each MR becomes one `git.RepoChecks`
+(`CheckMRClosed`, no pipeline call) until unpinned; (5) **worktree** — agents
+add git worktrees inside the workspace directory and switch the workspace's own
+worktree to other branches, so each pass runs `git worktree list --porcelain`
+once per source repo (`git.ListWorktrees`, local, no glab) and every branch
+checked out in a worktree the workspace owns is related: label `worktree
+<dirname>`, or `checked out` for the workspace's own worktree on another
+branch (`worktreeCheckouts`, `app_mr_worktrees.go`). Detached worktrees and
+the workspace branch itself are skipped; the recorded branch keeps rule 1, so
+both show. Ownership is the innermost root over every workspace's `Root()` plus
+`AllRoots()`, both sides through `data.NormalizePath` and matched by whole path
+component (`pathWithin`), so `ws-1` never claims `ws-12` and a worktree belongs
+to at most one workspace. Their MRs come from the author list, else one
+`--source-branch` lookup only when the branch has an upstream, and they seed
+the stack closure like any listed MR. A failed worktree list is logged and the
+rule skipped; a failed fallback lookup makes the repo unknown, as for rule 1.
+Order within a repo: branch MR, stack base→top, worktree, name matches, pins. Each MR becomes one `git.RepoChecks`
 whose `Branch` is the MR's source branch, with `Relations`/`BaseMissing` for
 the labels (`RepoChecks.Labels`). Lookups, pipelines and threads are memoised
 per repo within a pass (`git.RepoMRSource`, shared through `mrPass` in
@@ -604,7 +618,8 @@ or the `[MR]` toolbar button. One line per related MR, grouped workspace →
 repo (a repo with none gets one `—` line), for every live workspace (archived
 and orphaned left out; `dashboard.LiveWorkspaces` gives sidebar order and
 shares `groupSections` with `rebuildRows`). Each line ends with its relation
-labels (`branch`, `name`, `stacked on <b>`, `stack base`, `pinned`). Workspaces
+labels (`branch`, `worktree <dir>`, `checked out`, `name`, `stacked on <b>`,
+`stack base`, `pinned`). Workspaces
 sort by their worst MR — failed, running, `?`, passed, MR without pipeline,
 merged/closed pin, no MR — then by sidebar order. It reads only
 `mrChecksState.cache`; there is no second poll loop. The title says how old the

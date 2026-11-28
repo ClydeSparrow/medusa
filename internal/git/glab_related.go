@@ -2,6 +2,7 @@ package git
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -21,7 +22,22 @@ const (
 	RelStackBase
 	// RelPinned: the user pinned the MR to the workspace repo.
 	RelPinned
+	// RelCheckout: the source branch is checked out in a worktree inside the
+	// workspace directory, other than the workspace branch.
+	RelCheckout
 )
+
+// CheckedOutLabel marks the MR of the branch the workspace's own worktree
+// has checked out instead of the workspace branch.
+const CheckedOutLabel = "checked out"
+
+// worktreeLabelPrefix leads the label of an MR whose branch is checked out
+// in an extra worktree, followed by that worktree's directory name.
+const worktreeLabelPrefix = "worktree "
+
+// WorktreeLabel is the label for a branch checked out in the extra worktree
+// dir, e.g. "worktree baseimages-fixes".
+func WorktreeLabel(dir string) string { return worktreeLabelPrefix + dir }
 
 // maxStackDepth caps the stack walk. Each step follows one hop in both
 // directions, and a step may cost a glab call, so a cycle or a long chain
@@ -64,23 +80,38 @@ type RelatedQuery struct {
 	DefaultBranch  string
 	Pins           []int
 	FallbackLookup bool
+	Checkouts      []Checkout
+}
+
+// Checkout is a branch checked out inside the workspace directory other than
+// the workspace branch (rule 5). Label is shown on its MR; FallbackLookup
+// follows the same pushed-branch rule as RelatedQuery's.
+type Checkout struct {
+	Branch         string
+	Label          string
+	FallbackLookup bool
 }
 
 // RelatedMR is one MR of a workspace repo and why it is listed. Err is set
-// when its lookup (a pin, or its stack base) failed.
+// when its lookup (a pin, or its stack base) failed. Checkouts holds the
+// rule-5 labels.
 type RelatedMR struct {
 	MR          MergeRequest
 	Relations   Relation
+	Checkouts   []string
 	BaseMissing bool
 	Err         error
 }
 
-// CollectRelated applies the four rules — branch, ticket name, stack
-// closure, pins — and returns the MRs in display order. The error is the
-// branch lookup's: without it the repo's status is unknown.
+// CollectRelated applies the five rules — branch, ticket name, stack
+// closure, pins, worktree checkouts — and returns the MRs in display order.
+// The error is a branch lookup's: without it the repo's status is unknown.
 func CollectRelated(q RelatedQuery, src MRSource) ([]RelatedMR, error) {
 	c := &collector{q: q, src: src, byIID: map[int]*RelatedMR{}}
 	if err := c.addBranch(); err != nil {
+		return nil, err
+	}
+	if err := c.addCheckouts(); err != nil {
 		return nil, err
 	}
 	c.addNameMatches()
@@ -118,18 +149,44 @@ func (c *collector) authoredWhere(match func(MergeRequest) bool) []MergeRequest 
 	return out
 }
 
-// addBranch is rule 1. Someone else may have opened the MR from the user's
-// branch, so a miss in the authored list falls back to a branch lookup.
+// branchMRs finds the open MRs from branch. Someone else may have opened
+// one, so a miss in the authored list falls back to a branch lookup when
+// fallback allows it.
+func (c *collector) branchMRs(branch string, fallback bool) ([]MergeRequest, error) {
+	mrs := c.authoredWhere(func(mr MergeRequest) bool { return mr.SourceBranch == branch })
+	if len(mrs) > 0 || !fallback || branch == "" {
+		return mrs, nil
+	}
+	return c.src.BySourceBranch(branch)
+}
+
+// addBranch is rule 1.
 func (c *collector) addBranch() error {
-	mrs := c.authoredWhere(func(mr MergeRequest) bool { return mr.SourceBranch == c.q.Branch })
-	if len(mrs) == 0 && c.q.FallbackLookup && c.q.Branch != "" {
-		var err error
-		if mrs, err = c.src.BySourceBranch(c.q.Branch); err != nil {
-			return err
-		}
+	mrs, err := c.branchMRs(c.q.Branch, c.q.FallbackLookup)
+	if err != nil {
+		return err
 	}
 	for _, mr := range mrs {
 		c.add(mr, RelBranch)
+	}
+	return nil
+}
+
+// addCheckouts is rule 5: branches checked out inside the workspace
+// directory. Their MRs then seed the stack closure like any listed MR.
+func (c *collector) addCheckouts() error {
+	for _, co := range c.q.Checkouts {
+		mrs, err := c.branchMRs(co.Branch, co.FallbackLookup)
+		if err != nil {
+			return err
+		}
+		for _, mr := range mrs {
+			c.add(mr, RelCheckout)
+			r := c.byIID[mr.IID]
+			if !slices.Contains(r.Checkouts, co.Label) {
+				r.Checkouts = append(r.Checkouts, co.Label)
+			}
+		}
 	}
 	return nil
 }
@@ -239,7 +296,8 @@ func (c *collector) tagStack() {
 }
 
 // ordered is the display order: branch MR, then the stack base to top, then
-// name matches, then pins; ties keep discovery order.
+// worktree checkouts, then name matches, then pins; ties keep discovery
+// order.
 func (c *collector) ordered() []RelatedMR {
 	out := make([]RelatedMR, 0, len(c.order))
 	for _, iid := range c.order {
@@ -261,10 +319,12 @@ func displayGroup(r RelatedMR) int {
 		return 0
 	case r.Relations&(RelStacked|RelStackBase) != 0 || r.BaseMissing:
 		return 1
-	case r.Relations&RelName != 0:
+	case r.Relations&RelCheckout != 0:
 		return 2
+	case r.Relations&RelName != 0:
+		return 3
 	}
-	return 3
+	return 4
 }
 
 // stackDepth counts listed MRs below r, so a stack sorts base first.
@@ -298,6 +358,7 @@ func (rc RepoChecks) Labels() []string {
 		}
 	}
 	add(RelBranch, "branch")
+	labels = append(labels, rc.Checkouts...)
 	add(RelName, "name")
 	if rc.MR != nil && (rc.Relations&RelStacked != 0 || rc.BaseMissing) {
 		labels = append(labels, "stacked on "+rc.MR.TargetBranch)

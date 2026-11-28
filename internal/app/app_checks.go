@@ -89,11 +89,11 @@ func (a *App) showChecksOverlay(ws *data.Workspace, repo string, iid int) tea.Cm
 	a.mrChecks.overlay.SetSize(a.width, a.height)
 	a.mrChecks.overlay.SetShowKeymapHints(a.config == nil || a.config.UI.ShowKeymapHints)
 	a.mrChecks.pending = pendingPaste{}
-	return loadChecks(ws)
+	return loadChecks(ws, a.rootOwners())
 }
 
-func loadChecks(ws *data.Workspace) tea.Cmd {
-	candidate := newMRCandidate(ws)
+func loadChecks(ws *data.Workspace, owners []rootOwner) tea.Cmd {
+	candidate := newMRCandidate(ws, owners)
 	return func() tea.Msg {
 		return checksLoaded{workspaceID: candidate.id, repos: newMRPass(true).workspace(candidate)}
 	}
@@ -149,7 +149,7 @@ func (a *App) refreshChecks() tea.Cmd {
 		a.mrChecks.overlay.Hide()
 		return a.toast.ShowWarning("The workspace was removed")
 	}
-	return loadChecks(ws)
+	return loadChecks(ws, a.rootOwners())
 }
 
 // pasteTarget resolves the agent tab, or explains why there is none.

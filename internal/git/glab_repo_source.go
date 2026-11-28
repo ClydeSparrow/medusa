@@ -124,7 +124,7 @@ func (s *RepoMRSource) FetchRelatedChecks(repo, dir string, q RelatedQuery, with
 func (s *RepoMRSource) mrChecks(base RepoChecks, r RelatedMR, withThreads bool) RepoChecks {
 	mr := r.MR
 	rc := base
-	rc.MR, rc.Relations, rc.BaseMissing = &mr, r.Relations, r.BaseMissing
+	rc.MR, rc.Relations, rc.Checkouts, rc.BaseMissing = &mr, r.Relations, r.Checkouts, r.BaseMissing
 	if mr.SourceBranch != "" {
 		rc.Branch = mr.SourceBranch
 	}

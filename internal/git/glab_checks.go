@@ -210,13 +210,14 @@ func PipelineState(p *Pipeline) CheckState {
 // for) open threads, or the repo alone when it has no MR. Branch is the MR's
 // source branch, else the workspace branch. Err is set whenever State is
 // CheckUnknown. ThreadsLoaded tells "no open threads" apart from "threads not
-// fetched". Relations and BaseMissing say why the MR is listed.
+// fetched". Relations, Checkouts and BaseMissing say why the MR is listed.
 type RepoChecks struct {
 	Repo          string
 	Dir           string
 	Branch        string
 	MR            *MergeRequest
 	Relations     Relation
+	Checkouts     []string
 	BaseMissing   bool
 	Pipeline      *Pipeline
 	Threads       []Discussion
