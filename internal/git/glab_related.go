@@ -44,14 +44,18 @@ func WorktreeLabel(dir string) string { return worktreeLabelPrefix + dir }
 // of colleagues' MRs must not run on.
 const maxStackDepth = 10
 
-// ticketNamePattern is a workspace name that is exactly a ticket key. Free
-// names such as "profit-rules-CRUD" get no name matching.
-var ticketNamePattern = regexp.MustCompile(`^[A-Z][A-Z0-9]+-\d+$`)
+// ticketNamePattern is a workspace name that leads with a ticket key: the key
+// alone ("PE-41406") or followed by "-" or "_" and anything (the lobby's
+// "PE-41406-fix-rounding"). The digits are greedy and must end at the
+// separator, so "PE-4140" is never read out of "PE-41406". Free names such as
+// "profit-rules-CRUD" get no name matching.
+var ticketNamePattern = regexp.MustCompile(`^([A-Z][A-Z0-9]+-\d+)(?:[-_].*)?$`)
 
-// TicketKeyOf returns name when it is a ticket key ("PE-41406"), else "".
+// TicketKeyOf returns the ticket key a workspace name leads with ("PE-41406"
+// for "PE-41406" or "PE-41406-fix-rounding"), else "".
 func TicketKeyOf(name string) string {
-	if ticketNamePattern.MatchString(name) {
-		return name
+	if m := ticketNamePattern.FindStringSubmatch(name); m != nil {
+		return m[1]
 	}
 	return ""
 }

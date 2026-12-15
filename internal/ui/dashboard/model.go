@@ -7,7 +7,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Skowt/medusa/internal/data"
-	"github.com/Skowt/medusa/internal/git"
 	"github.com/Skowt/medusa/internal/ui/common"
 )
 
@@ -27,16 +26,19 @@ const (
 	RowSpacer
 	RowSectionHeader    // section header (user group, archived, orphans)
 	RowCreateFromTicket // "+ New from Ticket", only while ticket_launch is configured
+	RowNewGroup         // "+ New group" drop target, only present while a workspace is being dragged
+	RowLobby            // a profile's Lobby, pinned above the workspace list
 )
 
 // Row represents a single row in the dashboard
 type Row struct {
 	Type        RowType
 	Workspace   *data.Workspace
-	Label       string // for RowSectionHeader: group label, or "archived" / "archived-footer" / "orphans"
+	Label       string // for RowSectionHeader: group label, or "archived" / "archived-footer" / "orphans"; for RowHome: the title, "Workspaces" when empty
 	IsUserGroup bool   // true for user-defined group headers (interactive)
 	Collapsed   bool   // only meaningful when IsUserGroup && Type == RowSectionHeader
 	MemberCount int    // number of hidden children when Collapsed; 0 otherwise
+	DragLifted  bool   // this section is being dragged: marked, but rendered in full
 }
 
 // wsButtonAction identifies a workspace action button.
@@ -66,6 +68,7 @@ const (
 	toolbarSettings
 	toolbarSkillUsage
 	toolbarMRMonitor
+	toolbarCaffeinate
 )
 
 // toolbarButton tracks a clickable button in the toolbar
@@ -77,10 +80,9 @@ type toolbarButton struct {
 // Model is the Bubbletea model for the dashboard pane
 type Model struct {
 	// Data
-	workspaces  []*data.Workspace
-	rows        []Row
-	activeRoot  string // Currently active workspace root
-	statusCache map[string]*git.StatusResult
+	workspaces []*data.Workspace
+	rows       []Row
+	activeID   string // ID of the currently active workspace
 
 	// UI state
 	cursor            int
@@ -96,13 +98,17 @@ type Model struct {
 	toolbarY          int             // Y position of toolbar in content coordinates
 	toolbarFocused    bool            // Whether toolbar actions are focused
 	toolbarIndex      int             // Focused toolbar action index
+	caffeinateShown   bool            // Whether [C] is offered (macOS only)
+	caffeinated       bool            // Whether caffeinate is keeping the Mac awake
 	wsButtonHits      []wsButtonHit   // clickable action buttons of the currently selected workspace row
 	collapsedGroups   map[string]bool // Group label ("" = Ungrouped) → collapsed
-	groupOrder        []string        // Manually ordered group labels ("" = Ungrouped); others follow alphabetically
+	groupOrder        []string        // Manual section order; labels absent from it fall back to alphabetical
+	drag              dragState       // In-progress row drag (see dashboard_drag.go)
+	hover             hoverState      // Row under an unpressed pointer, for the drag handle
 
 	// Loading state
-	creatingWorkspaces map[string]*data.Workspace // Workspaces currently being created
-	deletingWorkspaces map[string]bool            // Workspaces currently being deleted
+	creatingWorkspaces map[string]*data.Workspace // Workspace ID -> workspace currently being created
+	deletingWorkspaces map[string]bool            // Workspace IDs currently being deleted
 	spinnerFrame       int                        // Current spinner animation frame
 	spinnerActive      bool                       // Whether spinner ticks are active
 
@@ -121,7 +127,6 @@ func New() *Model {
 	return &Model{
 		workspaces:           []*data.Workspace{},
 		rows:                 []Row{},
-		statusCache:          make(map[string]*git.StatusResult),
 		creatingWorkspaces:   make(map[string]*data.Workspace),
 		deletingWorkspaces:   make(map[string]bool),
 		activeWorkspaceIDs:   make(map[string]bool),
@@ -170,7 +175,7 @@ func (m *Model) selectedWorkspaceID() string {
 		return ""
 	}
 	row := m.rows[m.cursor]
-	if row.Type == RowWorkspace && row.Workspace != nil {
+	if (row.Type == RowWorkspace || row.Type == RowLobby) && row.Workspace != nil {
 		return string(row.Workspace.ID())
 	}
 	return ""
@@ -179,11 +184,6 @@ func (m *Model) selectedWorkspaceID() string {
 // MarkRead clears the unread flag for a workspace.
 func (m *Model) MarkRead(wsID string) {
 	delete(m.unreadWorkspaces, wsID)
-}
-
-// InvalidateStatus removes a workspace's cached status.
-func (m *Model) InvalidateStatus(root string) {
-	delete(m.statusCache, root)
 }
 
 // SetCanFocusRight controls whether focus-right hints should be shown.
@@ -199,22 +199,16 @@ func (m *Model) SetCollapsedGroups(cg map[string]bool) {
 	m.collapsedGroups = cg
 }
 
-// SetGroupOrder replaces the manual group order (called from App when config
-// loads and after a group move).
-func (m *Model) SetGroupOrder(order []string) {
-	m.groupOrder = order
-}
-
-// GroupOrder returns the section keys ("" = Ungrouped) as currently displayed,
-// including groups with no manual position yet. Callers persisting a reorder
-// use this as the base so the untouched groups keep the positions the user sees.
-func (m *Model) GroupOrder() []string {
-	return m.groupLabels()
-}
-
 // SetShowKeymapHints controls whether helper text is rendered.
 func (m *Model) SetShowKeymapHints(show bool) {
 	m.showKeymapHints = show
+}
+
+// SetCaffeinate controls the [C] toolbar button: whether it is shown at all,
+// and whether it renders as on.
+func (m *Model) SetCaffeinate(shown, active bool) {
+	m.caffeinateShown = shown
+	m.caffeinated = active
 }
 
 // SetStyles updates the component's styles.
@@ -225,6 +219,12 @@ func (m *Model) SetStyles(styles common.Styles) {
 // Init initializes the dashboard
 func (m *Model) Init() tea.Cmd {
 	return nil
+}
+
+// rowSelected reports whether row i is drawn highlighted: the cursor row,
+// unless the keyboard has moved past the rows onto the toolbar.
+func (m *Model) rowSelected(i int) bool {
+	return i == m.cursor && !m.toolbarFocused
 }
 
 // View renders the dashboard
@@ -254,7 +254,7 @@ func (m *Model) View() string {
 	var archivedBuf strings.Builder
 	if archivedStart >= 0 {
 		for i := archivedStart; i < len(m.rows); i++ {
-			line := m.renderRow(m.rows[i], i == m.cursor && !m.toolbarFocused)
+			line := m.renderRow(m.rows[i], m.rowSelected(i))
 			archivedBuf.WriteString(line)
 			archivedBuf.WriteString("\n")
 		}
@@ -305,7 +305,7 @@ func (m *Model) View() string {
 		if lineOffset >= m.scrollOffset+mainVisibleHeight {
 			break
 		}
-		line := m.renderRow(m.rows[i], i == m.cursor && !m.toolbarFocused)
+		line := m.renderRow(m.rows[i], m.rowSelected(i))
 		b.WriteString(line)
 		b.WriteString("\n")
 		lineOffset += lines

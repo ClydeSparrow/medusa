@@ -55,7 +55,6 @@ func (m *Model) updateMouseClick(msg tea.MouseClickMsg) (*Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-
 	if msg.Button != tea.MouseLeft {
 		return m, nil
 	}
@@ -153,6 +152,7 @@ func (m *Model) updateMouseClick(msg tea.MouseClickMsg) (*Model, tea.Cmd) {
 // updateMouseMotion handles tea.MouseMotionMsg in the Update switch.
 func (m *Model) updateMouseMotion(msg tea.MouseMotionMsg) (*Model, tea.Cmd) {
 	var cmds []tea.Cmd
+	m.updateCopyHover(msg.X, msg.Y)
 
 	// Handle mouse drag events for text selection
 	if !m.focused || !m.hasActiveAgent() {
@@ -192,6 +192,14 @@ func (m *Model) updateMouseMotion(msg tea.MouseMotionMsg) (*Model, tea.Cmd) {
 			return m, common.SafeBatch(cmds...)
 		}
 	}
+	if termY < 0 {
+		tab.mu.Lock()
+		canScroll := tab.Selection.Active && !tab.FrameRendering
+		tab.mu.Unlock()
+		if canScroll {
+			m.syncScrollbackFromTmux(tab)
+		}
+	}
 	tab.mu.Lock()
 	if tab.Selection.Active && tab.Terminal != nil {
 		termWidth := tab.Terminal.Width
@@ -203,12 +211,12 @@ func (m *Model) updateMouseMotion(msg tea.MouseMotionMsg) (*Model, tea.Cmd) {
 			termX = termWidth - 1
 		}
 		if termY < 0 {
-			if !tab.Fullscreen {
+			if !tab.FrameRendering {
 				tab.Terminal.ScrollView(1)
 			}
 			termY = 0
 		} else if termY >= termHeight {
-			if !tab.Fullscreen {
+			if !tab.FrameRendering {
 				tab.Terminal.ScrollView(-1)
 			}
 			termY = termHeight - 1
@@ -228,6 +236,52 @@ func (m *Model) updateMouseMotion(msg tea.MouseMotionMsg) (*Model, tea.Cmd) {
 	}
 	tab.mu.Unlock()
 	return m, common.SafeBatch(cmds...)
+}
+
+func (m *Model) updateCopyHover(screenX, screenY int) {
+	const (
+		borderTop   = 1
+		borderLeft  = 1
+		paddingLeft = 1
+	)
+	localX := screenX - m.offsetX - borderLeft - paddingLeft
+	m.copyHoverActive = false
+	if localX < 0 {
+		return
+	}
+
+	contentY := screenY - borderTop
+	if contentY == m.actionBarY {
+		for _, hit := range m.actionBarHits {
+			if hit.region.Contains(localX, 0) {
+				switch hit.kind {
+				case actionBarCopyBranch:
+					m.copyHover, m.copyHoverActive = copyTargetBranch, true
+				case actionBarCopyDir:
+					m.copyHover, m.copyHoverActive = copyTargetWorkdir, true
+				}
+				return
+			}
+		}
+	}
+
+	tabBarY := borderTop + m.infoBarHeight()
+	if screenY == tabBarY {
+		for _, hit := range m.tabHits {
+			if hit.kind == tabHitSessionID && hit.region.Contains(localX, 0) {
+				m.copyHover, m.copyHoverActive = copyTargetSessionID, true
+				return
+			}
+		}
+		return
+	}
+
+	if !m.IsInfoTabActive() {
+		return
+	}
+	if field, ok := m.infoCopyHit(localX, contentY-m.infoContentOriginY()); ok {
+		m.copyHover, m.copyHoverActive = infoCopyRows[field].target, true
+	}
 }
 
 // updateMouseRelease handles tea.MouseReleaseMsg in the Update switch.
@@ -314,6 +368,11 @@ func (m *Model) updateMouseWheel(msg tea.MouseWheelMsg) (*Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	// A frame-rendering app owns its history even when it has not requested
+	// mouse reporting. Do not manufacture vterm scrollback from old frames.
+	if tabAppOwnsScreen(tab) {
+		return m, nil
+	}
 
 	delta := 0
 	tab.mu.Lock()
@@ -345,6 +404,9 @@ func (m *Model) updateMouseWheel(msg tea.MouseWheelMsg) (*Model, tea.Cmd) {
 			if sent {
 				return m, nil
 			}
+		}
+		if msg.Button == tea.MouseWheelUp {
+			m.syncScrollbackFromTmux(tab)
 		}
 		tab.mu.Lock()
 		if tab.Terminal != nil {

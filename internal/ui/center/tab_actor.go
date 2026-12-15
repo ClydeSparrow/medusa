@@ -222,6 +222,14 @@ func (m *Model) handleTabEvent(ev tabEvent) {
 		}
 		tab.mu.Unlock()
 	case tabEventSelectionUpdate:
+		if ev.termY < 0 {
+			tab.mu.Lock()
+			canScroll := tab.Selection.Active && !tab.FrameRendering
+			tab.mu.Unlock()
+			if canScroll {
+				m.syncScrollbackFromTmux(tab)
+			}
+		}
 		tab.mu.Lock()
 		defer tab.mu.Unlock()
 		if !tab.Selection.Active || tab.Terminal == nil {
@@ -241,13 +249,13 @@ func (m *Model) handleTabEvent(ev tabEvent) {
 
 		scrollDir := 0
 		if termY < 0 {
-			if !tab.Fullscreen {
+			if !tab.FrameRendering {
 				tab.Terminal.ScrollView(1)
 			}
 			scrollDir = 1
 			termY = 0
 		} else if termY >= termHeight {
-			if !tab.Fullscreen {
+			if !tab.FrameRendering {
 				tab.Terminal.ScrollView(-1)
 			}
 			scrollDir = -1
@@ -320,6 +328,9 @@ func (m *Model) handleTabEvent(ev tabEvent) {
 			}
 		}
 	case tabEventScrollBy:
+		if ev.delta > 0 {
+			m.syncScrollbackFromTmux(tab)
+		}
 		tab.mu.Lock()
 		if tab.Terminal != nil && ev.delta != 0 {
 			tab.Terminal.ScrollView(ev.delta)
@@ -328,12 +339,19 @@ func (m *Model) handleTabEvent(ev tabEvent) {
 		tab.mu.Unlock()
 	case tabEventSelectionScrollTick:
 		tab.mu.Lock()
+		shouldSync := tab.Selection.Active && tab.selectionGen == ev.gen &&
+			tab.selectionScrollDir > 0 && tab.selectionScrollActive && !tab.FrameRendering
+		tab.mu.Unlock()
+		if shouldSync {
+			m.syncScrollbackFromTmux(tab)
+		}
+		tab.mu.Lock()
 		if !tab.Selection.Active || tab.Terminal == nil || tab.selectionGen != ev.gen || tab.selectionScrollDir == 0 || !tab.selectionScrollActive {
 			tab.selectionScrollActive = false
 			tab.mu.Unlock()
 			return
 		}
-		if !tab.Fullscreen {
+		if !tab.FrameRendering {
 			tab.Terminal.ScrollView(tab.selectionScrollDir)
 		}
 		tab.monitorDirty = true
@@ -353,6 +371,9 @@ func (m *Model) handleTabEvent(ev tabEvent) {
 		}
 		tab.mu.Unlock()
 	case tabEventScrollPage:
+		if ev.scrollPage > 0 {
+			m.syncScrollbackFromTmux(tab)
+		}
 		tab.mu.Lock()
 		if tab.Terminal != nil && ev.scrollPage != 0 {
 			delta := tab.Terminal.Height / 4
@@ -364,6 +385,7 @@ func (m *Model) handleTabEvent(ev tabEvent) {
 		}
 		tab.mu.Unlock()
 	case tabEventScrollToTop:
+		m.syncScrollbackFromTmux(tab)
 		tab.mu.Lock()
 		if tab.Terminal != nil {
 			tab.Terminal.ScrollViewToTop()
@@ -436,18 +458,8 @@ func (m *Model) handleTabEvent(ev tabEvent) {
 			}
 		}
 	case tabEventWriteOutput:
-		if len(ev.output) == 0 {
-			return
-		}
-		tab.mu.Lock()
-		if tab.Terminal != nil {
-			flushDone := perf.Time("pty_flush")
-			tab.Terminal.Write(ev.output)
-			flushDone()
-			perf.Count("pty_flush_bytes", int64(len(ev.output)))
-			tab.monitorDirty = true
-		}
-		tab.mu.Unlock()
+		writeTabOutput(tab, ev.output)
+		tab.outputInFlight.Add(-1)
 	default:
 		logging.Debug("unknown tab event: %v", ev.kind)
 	}

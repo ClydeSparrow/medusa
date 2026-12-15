@@ -10,6 +10,7 @@ import (
 	"github.com/Skowt/medusa/internal/data"
 	"github.com/Skowt/medusa/internal/git"
 	"github.com/Skowt/medusa/internal/messages"
+	"github.com/Skowt/medusa/internal/ui/center"
 	"github.com/Skowt/medusa/internal/ui/common"
 )
 
@@ -57,14 +58,17 @@ func (a *App) centerPaneContentOrigin() (x, y int) {
 	return a.layout.LeftGutter() + a.layout.DashboardWidth() + gapX + frameX/2, a.layout.TopGutter() + frameY/2
 }
 
+// goHome shows the home screen and keeps it there: no reload opens a
+// workspace on its own until the user picks one.
 func (a *App) goHome() {
 	a.showWelcome = true
+	a.stayHome = true
 	a.activeWorkspace = nil
 	a.center.SetWorkspace(nil)
 	a.sidebar.SetWorkspace(nil)
 	a.sidebar.SetGitStatus(nil)
 	_ = a.sidebarTerminal.SetWorkspace(nil)
-	a.dashboard.ClearActiveRoot()
+	a.dashboard.ClearActiveWorkspace()
 	a.centerBtnFocused = false
 	a.centerBtnIndex = 0
 }
@@ -72,6 +76,9 @@ func (a *App) goHome() {
 // renderWorkspaceInfo renders information about the active workspace (for center pane and Info tab)
 func (a *App) renderWorkspaceInfo() string {
 	ws := a.activeWorkspace
+	if ws != nil && ws.IsLobby() {
+		return renderLobbyInfo(ws)
+	}
 
 	label := lipgloss.NewStyle().Foreground(common.ColorMuted)
 	value := lipgloss.NewStyle().Foreground(common.ColorForeground)
@@ -89,6 +96,16 @@ func (a *App) renderWorkspaceInfo() string {
 	}
 
 	copyHint := lipgloss.NewStyle().Foreground(common.ColorMuted)
+
+	// Branch and Path are click-to-copy: the value itself is the target, and
+	// center swaps in a hover / copied badge that carries its own styling.
+	copyValue := func(field center.InfoCopyField, v string) string {
+		text, styled := a.center.InfoCopyValue(field, v)
+		if styled {
+			return text
+		}
+		return value.Render(text)
+	}
 
 	// Shorten path with ~ for home directory
 	displayPath := ws.Root()
@@ -111,8 +128,10 @@ func (a *App) renderWorkspaceInfo() string {
 		b.WriteString(prefix(0) + off.Render("(no note)") + "\n")
 	}
 
-	b.WriteString("\n" + label.Render("Branch: ") + value.Render(ws.Branch()) + " " + copyHint.Render("[Copy]") + " " + copyHint.Render("[Rename]") + "\n")
-	b.WriteString(label.Render("Path:   ") + value.Render(displayPath) + " " + copyHint.Render("[Copy]") + "\n")
+	b.WriteString("\n" + label.Render(center.InfoCopyBranch.Label()) +
+		copyValue(center.InfoCopyBranch, ws.Branch()) + " " + copyHint.Render("[Rename]") + "\n")
+	b.WriteString(label.Render(center.InfoCopyPath.Label()) +
+		copyValue(center.InfoCopyPath, displayPath) + "\n")
 
 	// Settings section
 	b.WriteString("\n" + label.Render("Settings") + "\n")

@@ -52,6 +52,13 @@ type VTerm struct {
 	// Origin mode (DECOM) - cursor positions are relative to scroll region.
 	OriginMode bool
 
+	// focusReporting is DEC mode 1004: the app reads focus-in/out reports.
+	focusReporting bool
+
+	// colorSchemeUpdates is DEC mode 2031: the client wants a "CSI ? 997 n"
+	// report whenever the color scheme changes.
+	colorSchemeUpdates bool
+
 	// mouseModes tracks which xterm mouse reporting modes the application
 	// has enabled (DECSET 1000/1002/1003). Used to decide whether scroll
 	// input belongs to the app (e.g. Claude Code after /tui fullscreen).
@@ -68,6 +75,21 @@ type VTerm struct {
 	// fall under, or 0 outside a hyperlink. Kept apart from CurrentStyle because
 	// SGR (including a full reset) must not end a hyperlink.
 	CurrentLink uint32
+
+	// OSC-managed terminal metadata and colors. Applications query these to
+	// adapt their UI to the terminal and may update them for their session.
+	IconName                  string
+	Title                     string
+	WorkingDirectory          string
+	DefaultForeground         Color
+	DefaultBackground         Color
+	CursorColor               Color
+	defaultForegroundModified bool
+	defaultBackgroundModified bool
+	cursorColorModified       bool
+	Palette                   [256]Color
+	PaletteModified           [256]bool
+	ShellMarker               ShellMarker
 
 	// links interns hyperlink targets; a cell stores the 1-based ID of its entry.
 	links   []Link
@@ -129,11 +151,31 @@ func New(width, height int) *VTerm {
 		ScrollBottom: height,
 	}
 	v.Screen = v.makeScreen(width, height)
+	v.initOSCPalette()
 	v.Scrollback = make([][]Cell, 0, MaxScrollback)
 	v.parser = NewParser(v)
 	// Initialize dirty tracking for layer-based rendering
 	v.ensureRenderCache(height)
 	return v
+}
+
+// SetDefaultColors supplies the host UI colors reported by OSC 10/11/12.
+func (v *VTerm) SetDefaultColors(fg, bg, cursor Color) {
+	scheme := v.colorScheme()
+	defer func() {
+		if v.colorSchemeUpdates && v.colorScheme() != scheme {
+			v.reportColorScheme()
+		}
+	}()
+	if !v.defaultForegroundModified {
+		v.DefaultForeground = fg
+	}
+	if !v.defaultBackgroundModified {
+		v.DefaultBackground = bg
+	}
+	if !v.cursorColorModified {
+		v.CursorColor = cursor
+	}
 }
 
 func (v *VTerm) scrollbackEnabled() bool {
@@ -315,172 +357,4 @@ func (v *VTerm) respond(data []byte) {
 	if v.responseWriter != nil {
 		v.responseWriter(data)
 	}
-}
-
-// trimScrollback keeps scrollback under MaxScrollback
-func (v *VTerm) trimScrollback() {
-	if len(v.Scrollback) > MaxScrollback {
-		if v.syncActive {
-			v.syncDeferTrim = true
-			return
-		}
-		trimmed := len(v.Scrollback) - MaxScrollback
-		v.Scrollback = v.Scrollback[len(v.Scrollback)-MaxScrollback:]
-		v.shiftSelectionAfterTrim(trimmed)
-	}
-	// Clamp ViewOffset after trim to prevent stale offsets
-	if v.ViewOffset > len(v.Scrollback) {
-		v.ViewOffset = len(v.Scrollback)
-	}
-}
-
-// ScreenYToAbsoluteLine converts a screen Y coordinate (0 to Height-1) to an absolute line number.
-// Absolute line 0 is the first line in scrollback.
-func (v *VTerm) ScreenYToAbsoluteLine(screenY int) int {
-	// Total lines = scrollback + screen (respect sync snapshot if active)
-	screen, scrollbackLen := v.RenderBuffers()
-	screenLen := len(screen)
-	totalLines := scrollbackLen + screenLen
-
-	// The visible window starts at this absolute line
-	startLine := totalLines - v.Height - v.ViewOffset
-	if startLine < 0 {
-		startLine = 0
-	}
-
-	return startLine + screenY
-}
-
-// AbsoluteLineToScreenY converts an absolute line number to a screen Y coordinate.
-// Returns -1 if the line is not currently visible.
-func (v *VTerm) AbsoluteLineToScreenY(absLine int) int {
-	screen, scrollbackLen := v.RenderBuffers()
-	screenLen := len(screen)
-	totalLines := scrollbackLen + screenLen
-
-	// The visible window starts at this absolute line
-	startLine := totalLines - v.Height - v.ViewOffset
-	if startLine < 0 {
-		startLine = 0
-	}
-
-	screenY := absLine - startLine
-	if screenY < 0 || screenY >= v.Height {
-		return -1
-	}
-	return screenY
-}
-
-// Mouse reporting modes the application can enable via DECSET.
-const (
-	mouseModeNormal    uint8 = 1 << iota // DECSET 1000: press/release
-	mouseModeButton                      // DECSET 1002: press/release + drag
-	mouseModeAnyMotion                   // DECSET 1003: all motion
-)
-
-func (v *VTerm) setMouseMode(mode uint8, on bool) {
-	if on {
-		v.mouseModes |= mode
-	} else {
-		v.mouseModes &^= mode
-	}
-}
-
-// MouseReporting reports whether the application has enabled any xterm mouse
-// reporting mode (DECSET 1000/1002/1003).
-func (v *VTerm) MouseReporting() bool {
-	return v.mouseModes != 0
-}
-
-// ScrollView scrolls the view by delta lines (positive = up into history)
-func (v *VTerm) ScrollView(delta int) {
-	oldOffset := v.ViewOffset
-	v.ViewOffset += delta
-	maxOffset := len(v.Scrollback)
-	if v.ViewOffset > maxOffset {
-		v.ViewOffset = maxOffset
-	}
-	if v.ViewOffset < 0 {
-		v.ViewOffset = 0
-	}
-	if v.ViewOffset != oldOffset {
-		v.bumpVersion()
-	}
-}
-
-// ScrollViewTo sets absolute scroll position
-func (v *VTerm) ScrollViewTo(offset int) {
-	oldOffset := v.ViewOffset
-	v.ViewOffset = offset
-	maxOffset := len(v.Scrollback)
-	if v.ViewOffset > maxOffset {
-		v.ViewOffset = maxOffset
-	}
-	if v.ViewOffset < 0 {
-		v.ViewOffset = 0
-	}
-	if v.ViewOffset != oldOffset {
-		v.bumpVersion()
-	}
-}
-
-// ScrollViewToTop scrolls to oldest content
-func (v *VTerm) ScrollViewToTop() {
-	oldOffset := v.ViewOffset
-	v.ViewOffset = len(v.Scrollback)
-	if v.ViewOffset != oldOffset {
-		v.bumpVersion()
-	}
-}
-
-// ScrollViewToBottom returns to live view
-func (v *VTerm) ScrollViewToBottom() {
-	oldOffset := v.ViewOffset
-	v.ViewOffset = 0
-	if v.ViewOffset != oldOffset {
-		v.bumpVersion()
-	}
-}
-
-// IsScrolled returns true if viewing scrollback
-func (v *VTerm) IsScrolled() bool {
-	return v.ViewOffset > 0
-}
-
-// GetScrollInfo returns (current offset, max offset)
-func (v *VTerm) GetScrollInfo() (int, int) {
-	return v.ViewOffset, len(v.Scrollback)
-}
-
-// PrependScrollback parses captured scrollback content (with ANSI escapes) and
-// prepends the resulting lines to the scrollback buffer. This is used to
-// populate scrollback history when attaching to an existing tmux session.
-// It is a no-op if data is empty.
-func (v *VTerm) PrependScrollback(data []byte) {
-	if len(data) == 0 {
-		return
-	}
-	tmp := parseCaptureWithSize(data, v.Width, v.Height)
-	if tmp == nil {
-		return
-	}
-	lines := captureLines(data, tmp)
-	if len(lines) == 0 {
-		return
-	}
-	newScrollback := make([][]Cell, 0, len(lines)+len(v.Scrollback))
-	newScrollback = append(newScrollback, lines...)
-	newScrollback = append(newScrollback, v.Scrollback...)
-	v.Scrollback = newScrollback
-	v.trimScrollback()
-}
-
-// isBlankLine returns true if every cell in the line is the default blank cell.
-func isBlankLine(line []Cell) bool {
-	for _, c := range line {
-		if c.Rune != ' ' && c.Rune != 0 {
-			return false
-		}
-	}
-	return true
 }

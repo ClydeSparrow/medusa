@@ -19,6 +19,9 @@ const (
 // WorkspacesLoaded is sent when workspaces have been loaded/reloaded
 type WorkspacesLoaded struct {
 	Workspaces []*data.Workspace
+	// Err is set when the registry could not be read. Workspaces is then
+	// empty and means nothing: it is not a list of zero workspaces.
+	Err error
 }
 
 // WorkspaceActivated is sent when a workspace is selected
@@ -30,53 +33,6 @@ type WorkspaceActivated struct {
 // WorkspacePreviewed is sent when a workspace is previewed (cursor movement)
 type WorkspacePreviewed struct {
 	Workspace *data.Workspace
-}
-
-// WorkspaceCreated is sent when a new workspace is created
-type WorkspaceCreated struct {
-	Workspace *data.Workspace
-}
-
-// WorkspaceWorktreeDone is sent after the worktree is created but before gitignored files are copied.
-type WorkspaceWorktreeDone struct {
-	Workspace *data.Workspace
-	Repos     []data.RepoRef
-}
-
-// WorkspaceSetupComplete is sent when async setup scripts finish
-type WorkspaceSetupComplete struct {
-	Workspace *data.Workspace
-	Err       error
-}
-
-// WorkspaceCreateFailed is sent when a workspace creation fails
-type WorkspaceCreateFailed struct {
-	Workspace *data.Workspace
-	Err       error
-}
-
-// WorkspaceDeleted is sent when a workspace is deleted
-type WorkspaceDeleted struct {
-	Workspace     *data.Workspace
-	BranchWarning string // non-empty if branch cleanup failed
-	Silent        bool   // suppress user-facing warnings (e.g. auto-pruned archived workspaces)
-}
-
-// WorkspaceDeleteFailed is sent when a workspace deletion fails
-type WorkspaceDeleteFailed struct {
-	Workspace *data.Workspace
-	Err       error
-}
-
-// DeleteOrphanWorkspace requests deletion of an orphaned workspace.
-type DeleteOrphanWorkspace struct {
-	Workspace *data.Workspace
-}
-
-// OrphanWorkspaceDeleted is sent after an orphaned workspace has been cleaned up.
-type OrphanWorkspaceDeleted struct {
-	Workspace *data.Workspace
-	Err       error
 }
 
 // GitStatusRequest requests a git status refresh
@@ -187,6 +143,9 @@ type ToggleMonitor struct{}
 // The server starts on first request and stays up for the rest of the session.
 type OpenSkillUsage struct{}
 
+// ToggleCaffeinate requests starting or stopping `caffeinate -d` (macOS only).
+type ToggleCaffeinate struct{}
+
 // ToggleHelp requests toggling the help overlay
 type ToggleHelp struct{}
 
@@ -219,17 +178,6 @@ type RefreshDashboard struct{}
 // ShowSettingsDialog requests showing the settings dialog
 type ShowSettingsDialog struct{}
 
-// ShowQuickDuplicateDialog requests showing the quick duplicate dialog with pre-filled repos and profile.
-type ShowQuickDuplicateDialog struct {
-	Repos       []data.RepoRef
-	Profile     string
-	CopyIgnored bool
-	Group       string // Source workspace's group (inherited by duplicate)
-}
-
-// ShowCreateWorkspaceDialog requests showing the create workspace dialog
-type ShowCreateWorkspaceDialog struct{}
-
 // ShowArchiveWorkspaceDialog requests showing the archive workspace confirmation
 type ShowArchiveWorkspaceDialog struct {
 	Workspace *data.Workspace
@@ -250,11 +198,6 @@ type UnarchiveWorkspace struct {
 	Workspace *data.Workspace
 }
 
-// ShowDeleteWorkspaceDialog requests showing the delete workspace confirmation
-type ShowDeleteWorkspaceDialog struct {
-	Workspace *data.Workspace
-}
-
 // ShowRenameWorkspaceDialog requests showing the rename workspace dialog
 type ShowRenameWorkspaceDialog struct {
 	Workspace *data.Workspace
@@ -270,21 +213,6 @@ type RenameWorkspace struct {
 type WorkspaceRenameFailed struct {
 	Workspace *data.Workspace
 	Err       error
-}
-
-// CreateWorkspace requests creating a new workspace
-type CreateWorkspace struct {
-	Name         string
-	Repos        []data.RepoRef
-	BranchMode   git.BranchMode
-	CustomBranch string
-	CopyIgnored  bool
-	Group        string // Optional user group label (empty = ungrouped)
-}
-
-// DeleteWorkspace requests deleting a workspace
-type DeleteWorkspace struct {
-	Workspace *data.Workspace
 }
 
 // SetWorkspaceStatus requests changing a workspace status
@@ -375,9 +303,11 @@ type LaunchAgent struct {
 	Isolated                 bool
 	AllowUnsandboxedCommands bool   // only meaningful when Isolated is true
 	PermissionMode           string // claude --permission-mode value (acceptEdits, plan, auto, bypassPermissions)
-	Fullscreen               bool   // run Claude's fullscreen renderer (CLAUDE_CODE_NO_FLICKER=1)
 	Chrome                   bool   // Claude in Chrome integration (--chrome / --no-chrome)
 	FirstPrompt              string // submitted at this launch only; never persisted, so no restore re-sends it
+	CodexSandbox             string // codex --sandbox policy
+	CodexAuto                bool   // codex --approve-for-me
+	GeminiMode               string // agy --mode (auto, accept-edits, plan)
 }
 
 // OpenDiff requests opening a diff viewer for a file
@@ -416,12 +346,6 @@ type ShowCleanupTmuxDialog struct{}
 
 // CleanupTmuxSessions requests cleanup of medusa tmux sessions.
 type CleanupTmuxSessions struct{}
-
-// WorkspaceCreatedWithWarning indicates workspace was created but setup had issues
-type WorkspaceCreatedWithWarning struct {
-	Workspace *data.Workspace
-	Warning   string
-}
 
 // RunScript requests running a script for the active workspace
 type RunScript struct {
@@ -467,24 +391,10 @@ type OpenFileInVim struct {
 	Workspace *data.Workspace
 }
 
-// AgentInterrupted is sent when Ctrl+C is forwarded to a workspace terminal,
-// signaling that the agent's activity spinner should be cleared.
+// AgentInterrupted is sent when a workspace's agent stops mid-turn without
+// Claude Code's Stop hook firing — Ctrl+C forwarded to the terminal, or a tab
+// restart — signaling that the agent's activity spinner should be cleared.
 type AgentInterrupted struct {
 	WorkspaceID string
-}
-
-// WorkspaceFetchDone is sent after remote bases have been fetched for workspace creation.
-type WorkspaceFetchDone struct {
-	Name        string
-	Repos       []data.RepoRef
-	Bases       []string // parallel to Repos
-	Profile     string
-	CopyIgnored bool
-	Group       string // User-assigned group label (inherited from duplicated workspace)
-
-	// CustomBranch is the branch the user asked for (BranchModeCustom only).
-	CustomBranch string
-	// FallbackRepos names the repos that did not have CustomBranch and were
-	// based on their default branch instead. Empty for every other branch mode.
-	FallbackRepos []string
+	SessionName string
 }

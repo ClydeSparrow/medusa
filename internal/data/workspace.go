@@ -10,6 +10,13 @@ import (
 // Runtime constants for workspace execution backends
 const (
 	RuntimeLocalWorktree = "local-worktree"
+	// RuntimeLocalCheckout marks a workspace that works directly in the source
+	// repo's own checkout instead of a worktree of its own. Nothing was created
+	// on disk for it, so nothing may be deleted for it either.
+	RuntimeLocalCheckout = "local-checkout"
+	// RuntimeLobby marks a profile's Lobby: an agent session with no repo,
+	// built by medusa itself rather than created by the user. See lobby.go.
+	RuntimeLobby = "lobby"
 )
 
 // OrphanType identifies why a workspace is orphaned.
@@ -33,6 +40,26 @@ const (
 	StatusArchived WorkspaceStatus = "archived"
 )
 
+// NextStatus returns the status the manual status toggle moves to from the
+// given one. Review comes before Blocked: a workspace normally reaches review
+// on its way to merged, and blocked is the exception, so the common path is
+// the shorter one. Both the dashboard and the center info tab cycle through
+// here so the two can never disagree on the order.
+func NextStatus(current WorkspaceStatus) WorkspaceStatus {
+	switch current {
+	case StatusNone, StatusStarted:
+		return StatusReview
+	case StatusReview:
+		return StatusBlocked
+	case StatusBlocked:
+		return StatusMerged
+	case StatusMerged, StatusArchived:
+		return StatusNone
+	default:
+		return StatusStarted
+	}
+}
+
 // RepoRef identifies a source git repository
 type RepoRef struct {
 	Path string `json:"path"` // Absolute path to the source repo
@@ -48,16 +75,26 @@ type WorktreeRef struct {
 
 // TabInfo stores information about an open tab
 type TabInfo struct {
-	Assistant                string `json:"assistant"`
-	Name                     string `json:"name"`
-	SessionName              string `json:"session_name,omitempty"`
+	Assistant   string `json:"assistant"`
+	Name        string `json:"name"`
+	SessionName string `json:"session_name,omitempty"`
+	// LaunchSessionName is the MEDUSA_SESSION_NAME the tab's agent was started
+	// with, recorded when a workspace rename moves SessionName away from it.
+	// The running agent cannot learn the new name, so its hooks keep sending
+	// this one until it is relaunched.
+	LaunchSessionName        string `json:"launch_session_name,omitempty"`
 	Status                   string `json:"status,omitempty"`
+	ActivityState            string `json:"activity_state,omitempty"`
 	ClaudeSessionID          string `json:"claude_session_id,omitempty"`
 	Isolated                 bool   `json:"isolated,omitempty"`
 	AllowUnsandboxedCommands bool   `json:"allow_unsandboxed_commands,omitempty"`
 	PermissionMode           string `json:"permission_mode,omitempty"`
 	Fullscreen               bool   `json:"fullscreen,omitempty"` // Claude launched in fullscreen TUI mode.
 	Chrome                   bool   `json:"chrome,omitempty"`     // Claude launched with --chrome.
+	CodexSandbox             string `json:"codex_sandbox,omitempty"`
+	CodexAuto                bool   `json:"codex_auto,omitempty"`
+	// GeminiMode is agy's --mode (auto, accept-edits, plan) for a Gemini tab.
+	GeminiMode string `json:"gemini_mode,omitempty"`
 	// ScriptFullCmd is the env-prefixed shell command for script tabs,
 	// persisted so Restart can rerun the same command after a medusa restart.
 	ScriptFullCmd string `json:"script_full_cmd,omitempty"`
@@ -80,6 +117,15 @@ type Workspace struct {
 	Name    string    `json:"name"`
 	Created time.Time `json:"created"`
 	storeID WorkspaceID
+
+	// StableID is the workspace's identity outright, minted once when the
+	// workspace is created and never recomputed. Deriving the ID from repo
+	// path plus root instead — which is still the fallback below, for every
+	// workspace written before this field existed — cannot tell two workspaces
+	// apart when they share a root, and a workspace that owns no worktree has
+	// the source repo as its root. Two of those over one repo hashed to the
+	// same ID and the second overwrote the first in the store.
+	StableID WorkspaceID `json:"id,omitempty"`
 
 	// Repos and worktrees (parallel slices, same length)
 	Repos     []RepoRef     `json:"repos"`
@@ -111,15 +157,18 @@ type Workspace struct {
 	// Note
 	Note  string `json:"note,omitempty"`
 	Group string `json:"group,omitempty"` // User-assigned group label; empty = ungrouped
-	// Order is the manual position within the sidebar section, 1-based; 0 means
-	// "never moved" and falls back to the Created ordering. It lives on the
-	// workspace rather than in a config map because the workspace ID is derived
-	// from its root path, which a rename changes.
-	Order int `json:"order,omitempty"`
 	// PinnedMRs lists MR iids the user pinned to the workspace, keyed by repo
 	// name, so the MR & CI monitor shows them whatever their branch. Absent in
 	// older records, which read as no pins.
 	PinnedMRs map[string][]int `json:"pinned_mrs,omitempty"`
+
+	// SortKey is the manual position of this workspace within its group, as set
+	// by drag-and-drop in the dashboard. Zero means "never placed by hand": the
+	// dashboard sorts keyed workspaces first, in key order, then unkeyed ones by
+	// Created, so a fresh registry orders exactly as it did before manual
+	// ordering existed and a newly created workspace lands at the bottom of its
+	// group instead of jumping to the top.
+	SortKey int `json:"sort_key,omitempty"`
 
 	// Lifecycle
 	Status        WorkspaceStatus `json:"status"`
@@ -150,8 +199,14 @@ func (w Workspace) IsOrphaned() bool {
 // WorkspaceID is a unique identifier based on repo+root hash
 type WorkspaceID string
 
-// ID returns a unique identifier for the workspace based on its primary repo and root paths
+// ID returns the workspace's unique identifier: the minted StableID when it
+// has one, and otherwise the old hash of primary repo path plus root, so a
+// workspace stored before StableID existed keeps the ID everything already
+// refers to.
 func (w Workspace) ID() WorkspaceID {
+	if w.StableID != "" {
+		return w.StableID
+	}
 	if len(w.Repos) == 0 || len(w.Worktrees) == 0 {
 		return workspaceIDFromIdentity(w.Name)
 	}
@@ -235,12 +290,29 @@ func (w Workspace) Archived() bool {
 	return w.Status == StatusArchived
 }
 
-// IsPrimaryCheckout returns true if this is the primary checkout (root == repo path)
+// IsPrimaryCheckout returns true if this is the primary checkout (root == repo
+// path). The comparison goes through NormalizePath rather than comparing the
+// strings, because this is what gates deleting the root directory: a trailing
+// separator or a symlinked path on one side and not the other would answer
+// "this is a worktree" about the user's own repo.
 func (w Workspace) IsPrimaryCheckout() bool {
 	if len(w.Repos) == 0 || len(w.Worktrees) == 0 {
 		return false
 	}
-	return w.Worktrees[0].Root == w.Repos[0].Path
+	return NormalizePath(w.Worktrees[0].Root) == NormalizePath(w.Repos[0].Path)
+}
+
+// UsesWorktree reports whether this workspace has a git worktree of its own,
+// as opposed to pointing straight at the source repo's checkout. The paths are
+// the truth here rather than Runtime, so a workspace written before the
+// runtime tag existed still answers correctly. A Lobby is the one exception:
+// it has no repo to compare against, and the directory it runs in belongs to
+// the profile, so nothing may ever treat it as a worktree medusa can remove.
+func (w Workspace) UsesWorktree() bool {
+	if w.IsLobby() {
+		return false
+	}
+	return len(w.Worktrees) > 0 && !w.IsPrimaryCheckout()
 }
 
 // IsMainBranch returns true if this workspace is on main or master branch
@@ -252,7 +324,8 @@ func (w Workspace) IsMainBranch() bool {
 // NewWorkspace creates a new single-repo Workspace with the current timestamp and defaults
 func NewWorkspace(name, branch, base, repo, root string) *Workspace {
 	return &Workspace{
-		Name: name,
+		Name:     name,
+		StableID: mintWorkspaceID(repo, root, name),
 		Repos: []RepoRef{
 			{Path: repo, Name: filepath.Base(repo)},
 		},
@@ -267,9 +340,18 @@ func NewWorkspace(name, branch, base, repo, root string) *Workspace {
 	}
 }
 
+// NewCheckoutWorkspace creates a workspace that works in the source repo's own
+// checkout. Its root IS the repo, so it owns no directory and no branch of its
+// own — see deleteWorkspace, which must not remove either.
+func NewCheckoutWorkspace(name, branch, repo string) *Workspace {
+	ws := NewWorkspace(name, branch, "", repo, repo)
+	ws.Runtime = RuntimeLocalCheckout
+	return ws
+}
+
 // NewMultiRepoWorkspace creates a multi-repo Workspace
 func NewMultiRepoWorkspace(name string, repos []RepoRef, worktrees []WorktreeRef) *Workspace {
-	return &Workspace{
+	ws := &Workspace{
 		Name:       name,
 		Repos:      repos,
 		Worktrees:  worktrees,
@@ -279,9 +361,31 @@ func NewMultiRepoWorkspace(name string, repos []RepoRef, worktrees []WorktreeRef
 		ScriptMode: "nonconcurrent",
 		Env:        make(map[string]string),
 	}
+	if len(repos) > 0 {
+		ws.StableID = mintWorkspaceID(repos[0].Path, ws.Root(), name)
+	}
+	return ws
 }
 
 func workspaceIDFromIdentity(identity string) WorkspaceID {
 	hash := sha1.Sum([]byte(identity))
 	return WorkspaceID(hex.EncodeToString(hash[:8]))
+}
+
+// mintWorkspaceID produces the identity a newly created workspace is stamped
+// with. It folds the name in on top of repo and root, because a workspace that
+// owns no worktree has the source repo as its root and those two alone are
+// therefore identical for every such workspace over one repo.
+//
+// The value is deliberately a pure function of its inputs rather than a random
+// one: the dashboard builds a placeholder workspace to render while creation is
+// in flight, and the placeholder has to carry the same ID as the workspace that
+// eventually replaces it. Uniqueness still holds, because two live workspaces
+// may not share a name.
+//
+// It is stored in StableID at creation and never recomputed, so a later rename
+// does not move it — which matters because PTY reader goroutines capture the ID
+// when they start and stamp it on every message they emit.
+func mintWorkspaceID(repo, root, name string) WorkspaceID {
+	return workspaceIDFromIdentity("minted\n" + workspaceIdentity(repo, root) + "\n" + name)
 }

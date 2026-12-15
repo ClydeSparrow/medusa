@@ -27,3 +27,19 @@ func (m *Model) handleBuildRetro() tea.Cmd {
 		return messages.BuildGroupRetro{Label: label}
 	}
 }
+
+// handleShowJournal opens the journal of the group header under the cursor.
+// Ungrouped is a display bucket rather than a label, so it has no journal.
+func (m *Model) handleShowJournal() tea.Cmd {
+	if m.cursor < 0 || m.cursor >= len(m.rows) {
+		return nil
+	}
+	row := m.rows[m.cursor]
+	if row.Type != RowSectionHeader || !row.IsUserGroup || row.Label == ungroupedLabel {
+		return nil
+	}
+	label := labelToKey(row.Label)
+	return func() tea.Msg {
+		return messages.ShowGroupJournal{Label: label}
+	}
+}

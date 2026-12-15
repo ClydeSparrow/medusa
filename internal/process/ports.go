@@ -9,12 +9,12 @@ type PortAllocator struct {
 	mu        sync.Mutex
 	portStart int
 	rangeSize int
-	allocated map[string]int // workspace root -> port base
+	allocated map[string]int // PortKey -> port base
 }
 
 // PortSeed is a port base already persisted on a workspace record.
 type PortSeed struct {
-	Root string
+	Key  string // PortKey of the workspace
 	Port int
 }
 
@@ -28,15 +28,15 @@ func NewPortAllocator(start, rangeSize int) *PortAllocator {
 }
 
 // AllocatePort allocates a port range for a workspace
-func (p *PortAllocator) AllocatePort(workspaceRoot string) int {
+func (p *PortAllocator) AllocatePort(key string) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if port, ok := p.allocated[workspaceRoot]; ok {
+	if port, ok := p.allocated[key]; ok {
 		return port
 	}
 	port := p.firstFreeLocked()
-	p.allocated[workspaceRoot] = port
+	p.allocated[key] = port
 	return port
 }
 
@@ -68,32 +68,32 @@ func (p *PortAllocator) overlaps(a, b int) bool {
 
 // Seed adopts persisted port bases, in order, so a workspace keeps the port its
 // services were started on across medusa restarts. A seed wins over an
-// in-memory allocation it collides with (after a rename the old root still
+// in-memory allocation it collides with (after a rename the old key still
 // holds the port); a seed colliding with an earlier seed is refused and its
-// root is returned, so the caller can allocate that workspace afresh.
+// key is returned, so the caller can allocate that workspace afresh.
 func (p *PortAllocator) Seed(seeds []PortSeed) (rejected []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	seeded := make(map[string]bool, len(seeds))
 	for _, s := range seeds {
-		if s.Root == "" || s.Port <= 0 {
+		if s.Key == "" || s.Port <= 0 {
 			continue
 		}
 		if p.collidesWithSeedLocked(s, seeded) {
-			rejected = append(rejected, s.Root)
+			rejected = append(rejected, s.Key)
 			continue
 		}
 		p.evictCollisionsLocked(s)
-		p.allocated[s.Root] = s.Port
-		seeded[s.Root] = true
+		p.allocated[s.Key] = s.Port
+		seeded[s.Key] = true
 	}
 	return rejected
 }
 
 func (p *PortAllocator) collidesWithSeedLocked(s PortSeed, seeded map[string]bool) bool {
-	for root := range seeded {
-		if root != s.Root && p.overlaps(s.Port, p.allocated[root]) {
+	for key := range seeded {
+		if key != s.Key && p.overlaps(s.Port, p.allocated[key]) {
 			return true
 		}
 	}
@@ -101,32 +101,35 @@ func (p *PortAllocator) collidesWithSeedLocked(s PortSeed, seeded map[string]boo
 }
 
 func (p *PortAllocator) evictCollisionsLocked(s PortSeed) {
-	for root, base := range p.allocated {
-		if root != s.Root && p.overlaps(s.Port, base) {
-			delete(p.allocated, root)
+	for key, base := range p.allocated {
+		if key != s.Key && p.overlaps(s.Port, base) {
+			delete(p.allocated, key)
 		}
 	}
 }
 
 // GetPort returns the allocated port for a workspace
-func (p *PortAllocator) GetPort(workspaceRoot string) (int, bool) {
+func (p *PortAllocator) GetPort(key string) (int, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	port, ok := p.allocated[workspaceRoot]
+	port, ok := p.allocated[key]
 	return port, ok
 }
 
 // ReleasePort releases the port allocation for a workspace
-func (p *PortAllocator) ReleasePort(workspaceRoot string) {
+func (p *PortAllocator) ReleasePort(key string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	delete(p.allocated, workspaceRoot)
+	delete(p.allocated, key)
 }
 
-// PortRange returns the port and range size for a workspace
-func (p *PortAllocator) PortRange(workspaceRoot string) (port int, rangeEnd int) {
-	port = p.AllocatePort(workspaceRoot)
+// PortRange returns the port and range size for a workspace. The key is the
+// workspace's ID rather than its root: workspaces that own no worktree share
+// the source repo as their root, and handing two of them the same range means
+// their run scripts fight over the same port.
+func (p *PortAllocator) PortRange(workspaceID string) (port int, rangeEnd int) {
+	port = p.AllocatePort(workspaceID)
 	return port, port + p.rangeSize - 1
 }

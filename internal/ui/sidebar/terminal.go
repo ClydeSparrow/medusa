@@ -54,8 +54,9 @@ type TerminalState struct {
 	lastWidth  int
 	lastHeight int
 
-	// PTY output buffering
-	pendingOutput     []byte
+	// PTY output buffering. The reader appends here directly; see
+	// common.PTYBuffer for why the bytes never ride on a message.
+	output            common.PTYBuffer
 	flushScheduled    bool
 	lastOutputAt      time.Time
 	flushPendingSince time.Time
@@ -144,6 +145,16 @@ func (m *TerminalModel) SetShowKeymapHints(show bool) {
 // SetStyles updates the component's styles (for theme changes).
 func (m *TerminalModel) SetStyles(styles common.Styles) {
 	m.styles = styles
+	for _, tabs := range m.tabsByWorkspace {
+		for _, tab := range tabs {
+			if tab == nil || tab.State == nil {
+				continue
+			}
+			tab.State.mu.Lock()
+			applyTerminalTheme(tab.State.VTerm)
+			tab.State.mu.Unlock()
+		}
+	}
 }
 
 // SetMsgSink sets a callback for PTY messages.
@@ -162,7 +173,7 @@ func (m *TerminalModel) AddTerminalForHarness(ws *data.Workspace) {
 		return
 	}
 	termWidth, termHeight := m.TerminalSize()
-	vt := vterm.New(termWidth, termHeight)
+	vt := newThemedVTerm(termWidth, termHeight)
 	vt.AllowAltScreenScrollback = true
 	tab := &TerminalTab{
 		ID:   generateTerminalTabID(),
@@ -294,25 +305,6 @@ func (m *TerminalModel) SelectTab(idx int) {
 // HasMultipleTabs returns true if there are multiple tabs for the current workspace
 func (m *TerminalModel) HasMultipleTabs() bool {
 	return len(m.getTabs()) > 1
-}
-
-// MigrateWorkspaceTabs moves terminal tab state from oldID to newID after a workspace rename.
-func (m *TerminalModel) MigrateWorkspaceTabs(oldID, newID string, ws *data.Workspace) {
-	if tabs, ok := m.tabsByWorkspace[oldID]; ok {
-		m.tabsByWorkspace[newID] = tabs
-		delete(m.tabsByWorkspace, oldID)
-	}
-	if idx, ok := m.activeTabByWorkspace[oldID]; ok {
-		m.activeTabByWorkspace[newID] = idx
-		delete(m.activeTabByWorkspace, oldID)
-	}
-	if _, ok := m.pendingCreation[oldID]; ok {
-		m.pendingCreation[newID] = true
-		delete(m.pendingCreation, oldID)
-	}
-	if m.workspace != nil && string(m.workspace.ID()) == oldID {
-		m.workspace = ws
-	}
 }
 
 // Focus sets focus state

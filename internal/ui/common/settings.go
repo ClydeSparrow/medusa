@@ -8,22 +8,19 @@ import (
 
 // SettingsResult is sent when the settings dialog is closed.
 type SettingsResult struct {
-	Confirmed          bool
-	Theme              ThemeID
-	ShowKeymapHints    bool
-	HideSidebar        bool
-	HideTerminal       bool
-	AutoStartAgent     bool
-	SyncProfilePlugins bool
-	GlobalPermissions  bool
-	CompoundApprove    bool
-	NotificationSound  string
-	TmuxPersistence    bool
-	GroupRetro         bool
+	Confirmed         bool
+	Theme             ThemeID
+	ShowKeymapHints   bool
+	HideSidebar       bool
+	HideTerminal      bool
+	AutoStartAgent    bool
+	NotificationSound string
+	TmuxPersistence   bool
+	IDEAlwaysOpen     bool
+	LobbyEnabled      bool
+	LobbyInMonitor    bool
+	GroupRetro        bool
 }
-
-// ShowPermissionsEditor is sent when the user clicks "Edit Global Allow/Deny List".
-type ShowPermissionsEditor struct{}
 
 // TriggerUpgradeRequest is sent when the user clicks "Install update" in settings.
 // The app handler translates this into messages.TriggerUpgrade{}.
@@ -40,12 +37,11 @@ const (
 	settingsItemKeymap settingsItem = iota
 	settingsItemHideSidebar
 	settingsItemHideTerminal
+	settingsItemIDEAlwaysOpen
 	settingsItemGroupRetro
-	settingsItemSyncPlugins // Shared Config section
-	settingsItemGlobalPerms
-	settingsItemEditPermissions
-	settingsItemCompoundApprove // Agents section
 	settingsItemNotificationSound
+	settingsItemLobby
+	settingsItemLobbyInMonitor
 	settingsItemAutoStart // Tmux section
 	settingsItemTmuxPersistence
 	settingsItemManageProfiles
@@ -67,17 +63,20 @@ type SettingsDialog struct {
 	height  int
 
 	// Settings values
-	theme              ThemeID
-	showKeymapHints    bool
-	hideSidebar        bool
-	hideTerminal       bool
-	autoStartAgent     bool
-	syncProfilePlugins bool
-	globalPerms        bool
-	compoundApprove    bool
-	notificationSound  string
-	tmuxPersistence    bool
-	groupRetro         bool
+	theme             ThemeID
+	showKeymapHints   bool
+	hideSidebar       bool
+	hideTerminal      bool
+	autoStartAgent    bool
+	notificationSound string
+	tmuxPersistence   bool
+	ideAlwaysOpen     bool
+	lobbyEnabled      bool
+	lobbyInMonitor    bool
+	groupRetro        bool
+	// ideName is the remembered IDE's display name, used to name the choice
+	// the checkbox commits to. Empty until an IDE has been picked once.
+	ideName string
 
 	// UI state
 	focusedItem settingsItem
@@ -104,19 +103,17 @@ type settingsHitRegion struct {
 }
 
 // NewSettingsDialog creates a new settings dialog with current values.
-func NewSettingsDialog(currentTheme ThemeID, showKeymapHints, hideSidebar, hideTerminal, autoStartAgent, syncProfilePlugins, globalPerms, compoundApprove bool, notificationSound string, tmuxPersistence bool) *SettingsDialog {
+func NewSettingsDialog(currentTheme ThemeID, showKeymapHints, hideSidebar, hideTerminal, autoStartAgent bool, notificationSound string, tmuxPersistence, ideAlwaysOpen bool) *SettingsDialog {
 	return &SettingsDialog{
-		theme:              currentTheme,
-		showKeymapHints:    showKeymapHints,
-		hideSidebar:        hideSidebar,
-		hideTerminal:       hideTerminal,
-		autoStartAgent:     autoStartAgent,
-		syncProfilePlugins: syncProfilePlugins,
-		globalPerms:        globalPerms,
-		compoundApprove:    compoundApprove,
-		notificationSound:  notificationSound,
-		tmuxPersistence:    tmuxPersistence,
-		focusedItem:        settingsItemKeymap,
+		theme:             currentTheme,
+		showKeymapHints:   showKeymapHints,
+		hideSidebar:       hideSidebar,
+		hideTerminal:      hideTerminal,
+		autoStartAgent:    autoStartAgent,
+		notificationSound: notificationSound,
+		tmuxPersistence:   tmuxPersistence,
+		ideAlwaysOpen:     ideAlwaysOpen,
+		focusedItem:       settingsItemKeymap,
 	}
 }
 
@@ -128,6 +125,13 @@ func (s *SettingsDialog) SetShowKeymapHints(show bool)      { s.showKeymapHintsU
 func (s *SettingsDialog) Cursor() *tea.Cursor               { return nil }
 func (s *SettingsDialog) SetTheme(theme ThemeID)            { s.theme = theme }
 func (s *SettingsDialog) SetNotificationSound(sound string) { s.notificationSound = sound }
+func (s *SettingsDialog) SetIDEName(name string)            { s.ideName = name }
+
+// SetLobby sets the Lobby checkboxes. They are set here rather than through
+// NewSettingsDialog, whose argument list is long enough already.
+func (s *SettingsDialog) SetLobby(enabled, inMonitor bool) {
+	s.lobbyEnabled, s.lobbyInMonitor = enabled, inMonitor
+}
 
 // SetGroupRetro sets the opt-in group retro checkbox. It is a setter rather
 // than a constructor argument so existing callers keep their signature.
@@ -216,32 +220,25 @@ func (s *SettingsDialog) handleSelect() (*SettingsDialog, tea.Cmd) {
 		s.visible = false
 		return s, func() tea.Msg { return ShowSoundPicker{} }
 
+	case settingsItemIDEAlwaysOpen:
+		s.ideAlwaysOpen = !s.ideAlwaysOpen
+		return s, nil
+
 	case settingsItemAutoStart:
 		s.autoStartAgent = !s.autoStartAgent
 		return s, nil
 
-	case settingsItemSyncPlugins:
-		s.syncProfilePlugins = !s.syncProfilePlugins
+	case settingsItemLobby:
+		s.lobbyEnabled = !s.lobbyEnabled
+		return s, nil
+
+	case settingsItemLobbyInMonitor:
+		s.lobbyInMonitor = !s.lobbyInMonitor
 		return s, nil
 
 	case settingsItemManageProfiles:
 		s.visible = false
 		return s, func() tea.Msg { return ShowProfileManager{} }
-
-	case settingsItemGlobalPerms:
-		s.globalPerms = !s.globalPerms
-		return s, nil
-
-	case settingsItemEditPermissions:
-		if s.globalPerms {
-			s.visible = false
-			return s, func() tea.Msg { return ShowPermissionsEditor{} }
-		}
-		return s, nil
-
-	case settingsItemCompoundApprove:
-		s.compoundApprove = !s.compoundApprove
-		return s, nil
 
 	case settingsItemReleases:
 		if !s.updateAvailable {
@@ -264,18 +261,18 @@ func (s *SettingsDialog) handleSelect() (*SettingsDialog, tea.Cmd) {
 		s.visible = false
 		return s, func() tea.Msg {
 			return SettingsResult{
-				Confirmed:          true,
-				Theme:              s.theme,
-				ShowKeymapHints:    s.showKeymapHints,
-				HideSidebar:        s.hideSidebar,
-				HideTerminal:       s.hideTerminal,
-				AutoStartAgent:     s.autoStartAgent,
-				SyncProfilePlugins: s.syncProfilePlugins,
-				GlobalPermissions:  s.globalPerms,
-				CompoundApprove:    s.compoundApprove,
-				NotificationSound:  s.notificationSound,
-				TmuxPersistence:    s.tmuxPersistence,
-				GroupRetro:         s.groupRetro,
+				Confirmed:         true,
+				Theme:             s.theme,
+				ShowKeymapHints:   s.showKeymapHints,
+				HideSidebar:       s.hideSidebar,
+				HideTerminal:      s.hideTerminal,
+				AutoStartAgent:    s.autoStartAgent,
+				NotificationSound: s.notificationSound,
+				TmuxPersistence:   s.tmuxPersistence,
+				IDEAlwaysOpen:     s.ideAlwaysOpen,
+				LobbyEnabled:      s.lobbyEnabled,
+				LobbyInMonitor:    s.lobbyInMonitor,
+				GroupRetro:        s.groupRetro,
 			}
 		}
 
@@ -307,10 +304,6 @@ func (s *SettingsDialog) handlePrevSection() (*SettingsDialog, tea.Cmd) {
 }
 
 func (s *SettingsDialog) skipDisabledForward() {
-	// Skip edit permissions when global perms is off
-	if !s.globalPerms && s.focusedItem == settingsItemEditPermissions {
-		s.focusedItem = settingsItemNotificationSound
-	}
 	// Skip [View changes] when no update is available, then [Install update]
 	// when it is absent too — a blocked install keeps the changelog reachable.
 	if !s.updateAvailable && s.focusedItem == settingsItemReleases {
@@ -322,10 +315,6 @@ func (s *SettingsDialog) skipDisabledForward() {
 }
 
 func (s *SettingsDialog) skipDisabledBackward() {
-	// Skip edit permissions when global perms is off
-	if !s.globalPerms && s.focusedItem == settingsItemEditPermissions {
-		s.focusedItem = settingsItemGlobalPerms
-	}
 	// Mirror of skipDisabledForward, walking the About items in reverse.
 	if !s.canInstallUpdate() && s.focusedItem == settingsItemUpgrade {
 		s.focusedItem = settingsItemReleases

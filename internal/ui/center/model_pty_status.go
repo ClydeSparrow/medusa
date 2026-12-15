@@ -6,7 +6,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/Skowt/medusa/internal/hooks"
 	"github.com/Skowt/medusa/internal/logging"
+	"github.com/Skowt/medusa/internal/tmux"
+	"github.com/Skowt/medusa/internal/ui/common"
 	"github.com/Skowt/medusa/internal/ui/compositor"
 )
 
@@ -41,8 +44,8 @@ func (m *Model) HasActiveAgents() bool {
 	return false
 }
 
-// IsTabActive returns whether a specific tab has emitted output recently.
-// This is used for the tab bar spinner animation (shows activity, not just running state).
+// IsTabActive reports hook-confirmed processing activity. PTY bytes are not a
+// lifecycle signal: tmux repaint traffic can be emitted for unrelated tabs.
 func (m *Model) IsTabActive(tab *Tab) bool {
 	if tab == nil {
 		return false
@@ -53,16 +56,10 @@ func (m *Model) IsTabActive(tab *Tab) bool {
 	if !m.isChatTab(tab) {
 		return false
 	}
-	// Check Running state and output state together to avoid race condition
-	// Note: These fields are accessed from the main update goroutine
 	if tab.Detached || !tab.Running {
 		return false
 	}
-	// Check buffered output or recent output timestamp
-	if tab.flushScheduled || len(tab.pendingOutput) > 0 {
-		return true
-	}
-	return !tab.lastOutputAt.IsZero() && time.Since(tab.lastOutputAt) < 2*time.Second
+	return hooks.IsActiveEvent(hooks.EventType(tab.HookState))
 }
 
 // HasActiveAgentsInWorkspace returns whether any tab in a workspace is actively outputting.
@@ -70,6 +67,19 @@ func (m *Model) HasActiveAgentsInWorkspace(wsID string) bool {
 	for _, tab := range m.tabsByWorkspace[wsID] {
 		if m.IsTabActive(tab) {
 			return true
+		}
+	}
+	return false
+}
+
+// HasRecentPTYOutput reports transport activity for stale-hook reconciliation
+// only. It deliberately does not drive tab or workspace UI state.
+func (m *Model) HasRecentPTYOutput(sessionName string, within time.Duration) bool {
+	for _, tabs := range m.tabsByWorkspace {
+		for _, tab := range tabs {
+			if tab != nil && tab.SessionName == sessionName && !tab.lastOutputAt.IsZero() && time.Since(tab.lastOutputAt) < within {
+				return true
+			}
 		}
 	}
 	return false
@@ -91,23 +101,6 @@ func (m *Model) HasRunningTabsInWorkspace(wsID string) bool {
 	return false
 }
 
-// GetActiveWorkspaceRoots returns all workspace root paths with active agents.
-func (m *Model) GetActiveWorkspaceRoots() []string {
-	var active []string
-	for wsID, tabs := range m.tabsByWorkspace {
-		if m.HasActiveAgentsInWorkspace(wsID) {
-			// Get the root path from one of the tabs
-			for _, tab := range tabs {
-				if tab.Workspace != nil {
-					active = append(active, tab.Workspace.Root())
-					break
-				}
-			}
-		}
-	}
-	return active
-}
-
 // GetActiveWorkspaceIDs returns all workspace IDs with active agents.
 func (m *Model) GetActiveWorkspaceIDs() []string {
 	var active []string
@@ -119,9 +112,9 @@ func (m *Model) GetActiveWorkspaceIDs() []string {
 	return active
 }
 
-// GetRunningWorkspaceRoots returns all workspace root paths with running agents.
+// GetRunningWorkspaceIDs returns the IDs of all workspaces with running agents.
 // This includes agents that are running but idle (waiting at prompt).
-func (m *Model) GetRunningWorkspaceRoots() []string {
+func (m *Model) GetRunningWorkspaceIDs() []string {
 	var running []string
 	for _, tabs := range m.tabsByWorkspace {
 		for _, tab := range tabs {
@@ -129,7 +122,7 @@ func (m *Model) GetRunningWorkspaceRoots() []string {
 				continue
 			}
 			if tab.Running && tab.Workspace != nil {
-				running = append(running, tab.Workspace.Root())
+				running = append(running, string(tab.Workspace.ID()))
 				break // Only need one per workspace
 			}
 		}
@@ -182,7 +175,9 @@ func (m *Model) isChatTab(tab *Tab) bool {
 	return tab.Assistant == "claude"
 }
 
-// StartPTYReaders starts reading from all PTYs across all workspaces
+// StartPTYReaders starts reading from all PTYs across all workspaces. It runs
+// on the PTY watchdog tick, so it is also where output whose signal was lost
+// gets flushed, and where a tab whose reader had to be replaced is redrawn.
 func (m *Model) StartPTYReaders() tea.Cmd {
 	if m.isTabActorReady() {
 		lastBeat := atomic.LoadInt64(&m.tabActorHeartbeat)
@@ -191,6 +186,7 @@ func (m *Model) StartPTYReaders() tea.Cmd {
 			atomic.StoreUint32(&m.tabActorReady, 0)
 		}
 	}
+	var cmds []tea.Cmd
 	for wtID, tabs := range m.tabsByWorkspace {
 		for _, tab := range tabs {
 			if tab == nil || tab.isClosed() {
@@ -204,12 +200,44 @@ func (m *Model) StartPTYReaders() tea.Cmd {
 				if lastBeat > 0 && time.Since(time.Unix(0, lastBeat)) > ptyReaderStallTimeout {
 					logging.Warn("PTY reader stalled for tab %s; restarting", tab.ID)
 					m.stopPTYReader(tab)
+					// Whatever the stalled reader held is gone, and its
+					// leftovers must not mix with the new reader's stream.
+					// Start clean and have tmux redraw the whole screen.
+					tab.output.Reset()
+					cmds = append(cmds, m.redrawTabCmd(tab))
 				}
 			}
 			_ = m.startPTYReader(wtID, tab)
+			if tab.output.Len() > 0 && !tab.flushScheduled {
+				// Output is waiting and no flush is coming: its signal was
+				// dropped. Take the signal back so new output raises one again.
+				tab.output.ClearSignal()
+				cmds = append(cmds, m.scheduleFlush(wtID, tab))
+			}
 		}
 	}
-	return nil
+	return common.SafeBatch(cmds...)
+}
+
+// redrawTabCmd asks tmux to repaint the tab's whole screen, which puts a vterm
+// that missed part of the stream back in step with the pane.
+func (m *Model) redrawTabCmd(tab *Tab) tea.Cmd {
+	tab.mu.Lock()
+	sessionName := tab.SessionName
+	if sessionName == "" && tab.Agent != nil {
+		sessionName = tab.Agent.Session
+	}
+	tab.mu.Unlock()
+	if sessionName == "" {
+		return nil
+	}
+	opts := m.getTmuxOptions()
+	return func() tea.Msg {
+		if err := tmux.RefreshSessionClients(sessionName, opts); err != nil {
+			logging.Warn("redrawing tmux clients of %s failed: %v", sessionName, err)
+		}
+		return nil
+	}
 }
 
 // TerminalLayer returns a VTermLayer for the active terminal, if any.
@@ -231,7 +259,6 @@ func (m *Model) TerminalLayer() *compositor.VTermLayer {
 	if tab.Terminal == nil {
 		return nil
 	}
-
 	// Check if we can reuse the cached snapshot
 	version := tab.Terminal.Version()
 	showCursor := m.focused

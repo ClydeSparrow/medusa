@@ -3,10 +3,10 @@ package app
 import (
 	"fmt"
 	"os"
-
-	tea "charm.land/bubbletea/v2"
 	"path/filepath"
 	"strings"
+
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/Skowt/medusa/internal/data"
 	"github.com/Skowt/medusa/internal/git"

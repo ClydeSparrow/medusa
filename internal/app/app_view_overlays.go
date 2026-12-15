@@ -74,24 +74,6 @@ func (a *App) composeOverlays(canvas *lipgloss.Canvas) {
 		canvas.Compose(themeDrawable)
 	}
 
-	// Permissions dialog overlay
-	if a.permissionsDialog != nil && a.permissionsDialog.Visible() {
-		permView := a.permissionsDialog.View()
-		permWidth, permHeight := viewDimensions(permView)
-		x, y := a.centeredPosition(permWidth, permHeight)
-		permDrawable := compositor.NewStringDrawable(permView, x, y)
-		canvas.Compose(permDrawable)
-	}
-
-	// Permissions editor overlay
-	if a.permissionsEditor != nil && a.permissionsEditor.Visible() {
-		editorView := a.permissionsEditor.View()
-		editorWidth, editorHeight := viewDimensions(editorView)
-		x, y := a.centeredPosition(editorWidth, editorHeight)
-		editorDrawable := compositor.NewStringDrawable(editorView, x, y)
-		canvas.Compose(editorDrawable)
-	}
-
 	// Creation progress overlay
 	if a.creationOverlay != nil && a.creationOverlay.Visible() {
 		overlayView := a.creationOverlay.View()
@@ -216,6 +198,9 @@ func (a *App) renderErrorOverlay() string {
 }
 
 func (a *App) finalizeView(view tea.View) tea.View {
+	// Ask the terminal for focus reports; they drive which agents are told
+	// they are being watched (center.SyncAgentFocus).
+	view.ReportFocus = true
 	if a.pendingInputLatency {
 		perf.Record("input_latency", time.Since(a.lastInputAt))
 		a.pendingInputLatency = false

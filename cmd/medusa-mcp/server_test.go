@@ -158,7 +158,8 @@ func listedTool(t *testing.T, name string) map[string]any {
 func TestServeToolsListDescribesPostTool(t *testing.T) {
 	tool := listedTool(t, postToolName)
 
-	if !strings.Contains(tool["description"].(string), "shared journal") {
+	description, _ := tool["description"].(string)
+	if !strings.Contains(description, "shared journal") {
 		t.Errorf("description = %v", tool["description"])
 	}
 	schema, _ := tool["inputSchema"].(map[string]any)
@@ -167,7 +168,8 @@ func TestServeToolsListDescribesPostTool(t *testing.T) {
 	enum, _ := kind["enum"].([]any)
 	var kinds []string
 	for _, v := range enum {
-		kinds = append(kinds, v.(string))
+		name, _ := v.(string)
+		kinds = append(kinds, name)
 	}
 	if strings.Join(kinds, ",") != "decision,contract,heads-up" {
 		t.Errorf("kind enum = %v", kinds)

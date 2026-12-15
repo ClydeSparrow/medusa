@@ -6,7 +6,6 @@ MAIN_PACKAGE := ./cmd/medusa
 
 build:
 	go build -o $(BINARY_NAME) $(MAIN_PACKAGE)
-	go build -o medusa-approve-compound ./cmd/medusa-approve-compound
 	go build -o medusa-hook-emit ./cmd/medusa-hook-emit
 	go build -o medusa-mcp ./cmd/medusa-mcp
 
@@ -35,13 +34,13 @@ vet:
 	go vet ./...
 
 clean:
-	rm -f $(BINARY_NAME) medusa-approve-compound medusa-hook-emit medusa-mcp
+	rm -f $(BINARY_NAME) medusa-hook-emit medusa-mcp
 
 # install builds the checked-out tree into INSTALL_DIR, the stable copy you run
 # as plain `medusa`. It builds into a staging dir and renames into place, so the
 # repo-root dev binaries are untouched and a running medusa keeps its old inode.
 INSTALL_DIR ?= $(HOME)/.local/bin
-INSTALL_BINARIES := medusa medusa-approve-compound medusa-hook-emit medusa-mcp
+INSTALL_BINARIES := medusa medusa-hook-emit medusa-mcp
 
 install:
 	@if [ -n "$$(git status --porcelain --untracked-files=no)" ]; then echo "WARNING: uncommitted changes are included in this install"; fi

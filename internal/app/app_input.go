@@ -24,7 +24,9 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, cmd tea.Cmd) {
 			cmd = nil
 		}
 	}()
-	return a.update(msg)
+	model, cmd = a.update(msg)
+	a.syncAgentFocus()
+	return model, cmd
 }
 
 func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -37,53 +39,25 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 
-	// Handle dialog result first (arrives after dialog is hidden)
-	if result, ok := msg.(common.DialogResult); ok {
-		logging.Info("Received DialogResult: id=%s confirmed=%v", result.ID, result.Confirmed)
-		switch result.ID {
-		case DialogAddRepos, DialogAddReposToWorkspace, DialogCreateWorkspace, DialogDeleteWorkspace, DialogCustomizeTab, DialogQuit, DialogCleanupTmux, DialogSetProfile, DialogRenameWorkspace, DialogRenameProfile, DialogCreateProfile, DialogDeleteProfile, DialogCommit,
-			DialogSelectBranchMode, DialogCustomBranch, DialogSelectRecentRepos, DialogCloseTab, DialogSetProfileForCreate, DialogQuickDuplicate,
-			DialogArchiveWorkspace, DialogArchivedWorkspace, DialogSetNote,
-			DialogSetWorkspaceGroup, DialogSetGroupForCreate, DialogRenameGroup, DialogDeleteGroup,
-			DialogRunCommand, DialogRunCommandRepo:
-			return a, a.safeCmd(a.handleDialogResult(result))
-		case DialogJournalPost:
-			return a, a.safeCmd(a.handleJournalPostResult(result))
-		case DialogPinMR:
-			return a, a.safeCmd(a.handlePinMRResult(result))
-		}
-		// If not an App-level dialog, let it fall through to components
-		// Currently only Center uses custom dialogs
-		newCenter, cmd := a.center.Update(msg)
-		a.center = newCenter
+	if a.recordTerminalFocus(msg) {
+		return a, nil
+	}
+
+	// Lobby messages, and the workspace actions a Lobby refuses, are settled
+	// ahead of every handler, so no path to those actions can reach one.
+	if cmd, handled := a.routeLobbyMsg(msg); handled {
 		return a, a.safeCmd(cmd)
 	}
 
+	// Dialog messages first: a result arrives after the dialog hid itself, and
+	// a select change arrives while it is still open (see routeDialogMsg).
+	if model, cmd, handled := a.routeDialogMsg(msg); handled {
+		return model, cmd
+	}
+
 	// Handle help overlay input (highest priority when visible)
-	if a.helpOverlay.Visible() {
-		switch msg := msg.(type) {
-		case tea.KeyPressMsg:
-			var cmd tea.Cmd
-			a.helpOverlay, _, cmd = a.helpOverlay.Update(msg)
-			return a, a.safeCmd(cmd)
-		case tea.MouseWheelMsg:
-			a.helpOverlay, _, _ = a.helpOverlay.Update(msg)
-			return a, nil
-		case tea.MouseClickMsg:
-			if msg.Button == tea.MouseLeft {
-				// First check if clicking on a link inside the dialog
-				var cmd tea.Cmd
-				a.helpOverlay, _, cmd = a.helpOverlay.Update(msg)
-				if cmd != nil {
-					return a, a.safeCmd(cmd)
-				}
-				// Close if clicking outside the dialog
-				if !a.helpOverlay.ContainsClick(msg.X, msg.Y) {
-					a.helpOverlay.Hide()
-				}
-				return a, nil
-			}
-		}
+	if cmd, handled := a.routeHelpOverlayInput(msg); handled {
+		return a, a.safeCmd(cmd)
 	}
 
 	// Allow clicking to dismiss error overlays
@@ -103,12 +77,18 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.keyboardEnhancements = msg
 		logging.Info("Keyboard enhancements: disambiguation=%t event_types=%t", msg.SupportsKeyDisambiguation(), msg.SupportsEventTypes())
 
+	case mouseModeSettledMsg:
+		a.mouseModePhase = 2
+
 	case tea.WindowSizeMsg:
 		a.width = msg.Width
 		a.height = msg.Height
 		a.ready = true
 		a.layout.Resize(msg.Width, msg.Height)
 		a.updateLayout()
+		if cmd := a.beginMouseModeNudge(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 		a.resizeOverlays()
 
 	case tea.MouseClickMsg:
@@ -149,7 +129,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		// Handle paste in monitor mode - forward to selected tile
 		if a.monitorMode && a.focusedPane == messages.PaneMonitor {
-			tabs := a.filterMonitorTabs(a.center.MonitorTabs())
+			tabs := a.filterMonitorTabs(a.monitorTabs())
 			if len(tabs) > 0 {
 				idx := a.center.MonitorSelectedIndex(len(tabs))
 				if cmd := a.center.HandleMonitorInput(tabs[idx].ID, msg); cmd != nil {
@@ -208,6 +188,9 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case messages.OpenSkillUsage:
 		cmds = append(cmds, a.handleOpenSkillUsage())
+
+	case messages.ToggleCaffeinate:
+		cmds = append(cmds, a.handleToggleCaffeinate())
 
 	case messages.ToggleHelp:
 		a.helpOverlay.SetSize(a.width, a.height)
@@ -413,7 +396,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case messages.DeleteOrphanWorkspace:
 		if msg.Workspace != nil {
-			if cmd := a.dashboard.SetWorkspaceDeleting(msg.Workspace.Root(), true); cmd != nil {
+			if cmd := a.dashboard.SetWorkspaceDeleting(string(msg.Workspace.ID()), true); cmd != nil {
 				cmds = append(cmds, cmd)
 			}
 			cmds = append(cmds, a.deleteOrphanWorkspace(msg.Workspace))
@@ -454,7 +437,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case messages.LaunchAgent:
 		if msg.Workspace != nil && msg.Workspace.Profile == "" {
 			a.pendingProfileLaunch = msg.Assistant
-			a.pendingProfileLaunchRoot = msg.Workspace.Root()
+			a.pendingProfileLaunchID = string(msg.Workspace.ID())
 			a.handleShowSetWorkspaceProfileDialog(messages.ShowSetWorkspaceProfileDialog{Workspace: msg.Workspace})
 			break
 		}

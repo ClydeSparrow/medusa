@@ -8,6 +8,7 @@ import (
 
 	"github.com/Skowt/medusa/internal/hooks"
 	"github.com/Skowt/medusa/internal/logging"
+	"github.com/Skowt/medusa/internal/messages"
 	"github.com/Skowt/medusa/internal/supervisor"
 )
 
@@ -23,23 +24,15 @@ type hookActivityEvent struct {
 	Outstanding int
 	// Tool is the tool name on PreToolUse/PostToolUse.
 	Tool string
-	// ClaudeSessionID and AgentType are carried on SessionStart.
+	// AutoReviewer is resolved from the tab, not from the payload: it reports
+	// that this tab's approval requests go to an automatic reviewer instead of
+	// to the user. Only PermissionRequest reads it — see applyHookTransition.
+	AutoReviewer bool
+	// ClaudeSessionID, AgentType and Cwd are carried on SessionStart.
 	ClaudeSessionID string
 	AgentType       string
+	Cwd             string
 }
-
-// hookTransition is the user-visible outcome of applying a hook event: it
-// drives the notification sound and the unread (orange) highlight. Pings are
-// asserted by explicit state transitions — never inferred from a workspace
-// dropping out of an "active set", which is what made every stray event a
-// potential false sound.
-type hookTransition int
-
-const (
-	hookTransitionNone       hookTransition = iota
-	hookTransitionReady                     // turn complete, nothing outstanding — "what's next?"
-	hookTransitionNeedsInput                // blocked on the user (permission / question / elicitation)
-)
 
 // initHooksServer registers the hook event receiver: a Unix socket server,
 // which is the sole transport for Claude Code lifecycle events.
@@ -50,6 +43,14 @@ func (a *App) initHooksServer() {
 	}
 
 	onEvent := func(he hooks.HookEvent) {
+		switch he.Event {
+		case hooks.EventWorkspacesChanged:
+			a.enqueueExternalMsg(messages.RefreshDashboard{})
+			return
+		case hooks.EventWorkspaceClosing:
+			a.enqueueExternalMsg(workspaceClosingMsg{WorkspaceID: he.WorkspaceID})
+			return
+		}
 		a.enqueueExternalMsg(hookActivityEvent{
 			SessionName:     he.SessionName,
 			Event:           he.Event,
@@ -59,6 +60,7 @@ func (a *App) initHooksServer() {
 			Tool:            he.Tool,
 			ClaudeSessionID: he.ClaudeSessionID,
 			AgentType:       he.AgentType,
+			Cwd:             he.Cwd,
 		})
 	}
 
@@ -78,10 +80,15 @@ func (a *App) initHooksServer() {
 // handleHookActivityEvent processes a hook activity event, resolves the session
 // name to a workspace ID via tabSessionInfoByName, and updates hookWorkspaceStates.
 func (a *App) handleHookActivityEvent(msg hookActivityEvent) []tea.Cmd {
-	// Resolve session name → workspace ID
+	// Resolve session name → workspace and tab identity.
 	wsID := ""
-	if info, ok := a.tabSessionInfoByName()[msg.SessionName]; ok {
+	infoBySession := a.tabSessionInfoByName()
+	sentName := msg.SessionName
+	if info, ok := infoBySession[msg.SessionName]; ok {
 		wsID = info.WorkspaceID
+		// An agent started before a rename sends its launch name; every table
+		// below is keyed by the tab's current one.
+		msg.SessionName = info.SessionName
 	}
 	if wsID == "" {
 		return nil
@@ -91,20 +98,42 @@ func (a *App) handleHookActivityEvent(msg hookActivityEvent) []tea.Cmd {
 	// Claude session id so a restart resumes the current conversation after a
 	// /clear (or in-session /resume) mints a new id.
 	if msg.Event == hooks.EventSessionStart {
-		return a.handleSessionStart(wsID, msg)
+		var cmds []tea.Cmd
+		// Arriving under the current name proves the agent was relaunched with
+		// it, so the launch name is dead. Under the launch name it proves
+		// nothing: a /clear in the original agent fires it too.
+		if sentName == msg.SessionName && a.center.RetireLaunchSessionName(wsID, msg.SessionName) {
+			if cmd := a.persistWorkspaceTabs(wsID); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+		}
+		return append(cmds, a.handleSessionStart(wsID, msg)...)
 	}
 
 	// Reject out-of-order delivery. Events reach us over per-connection socket
 	// goroutines (internal/hooks/server.go), so a turn's terminal Stop can be
 	// enqueued before a trailing tool event from the same turn; applying that
 	// stale active event revives the spinner with nothing left to clear it.
-	if !a.shouldApplyHookEvent(wsID, msg.Event, msg.Timestamp) {
+	if !shouldApplyHookEventFor(a.hookTabLastStamp, msg.SessionName, msg.Event, msg.Timestamp) {
 		return nil
 	}
 
-	transition := a.applyHookStateTransition(wsID, msg)
-	_, busyAfter := a.hookWorkspaceStates[wsID]
-	a.recordHookEvent(wsID, msg.Timestamp, isClearHookEvent(msg.Event) && !busyAfter)
+	// PermissionRequest alone cannot say whether a human was asked; the tab's
+	// own launch options can. Resolve that here, where tab identity is already
+	// in hand, so the transition rules stay a pure function of the message.
+	if info, ok := infoBySession[msg.SessionName]; ok {
+		msg.AutoReviewer = info.AutoReviewer
+	}
+
+	transition := applyHookTransition(a.hookTabStates, a.hookTabOutstanding, msg.SessionName, msg)
+	_, busyAfter := a.hookTabStates[msg.SessionName]
+	recordHookEventFor(a.hookTabLastStamp, msg.SessionName, msg.Timestamp, isClearHookEvent(msg.Event) && !busyAfter)
+	a.recomputeWorkspaceHookState(wsID, infoBySession)
+	state := ""
+	if evt, ok := a.hookTabStates[msg.SessionName]; ok {
+		state = string(evt)
+	}
+	a.center.SetTabHookState(wsID, msg.SessionName, state, transition == hookTransitionReady)
 
 	var cmds []tea.Cmd
 	if transition != hookTransitionNone {
@@ -113,7 +142,7 @@ func (a *App) handleHookActivityEvent(msg hookActivityEvent) []tea.Cmd {
 	// Show a toast for notification events that carry a message.
 	if msg.Message != "" {
 		switch msg.Event {
-		case hooks.EventNotificationPermission, hooks.EventNotificationElicitation:
+		case hooks.EventNotificationElicitation:
 			wsName := wsID
 			if ws := a.findWorkspaceByID(wsID); ws != nil {
 				wsName = ws.Name
@@ -138,11 +167,20 @@ func (a *App) handleHookActivityEvent(msg hookActivityEvent) []tea.Cmd {
 // pre-clear conversation. Sessions started with `claude --agent <name>` carry
 // an agent_type and are skipped: they fire under the same session name but are
 // not the tab's main conversation, so adopting their id would be wrong.
+//
+// The payload's cwd is the second, load-bearing filter. MEDUSA_SESSION_NAME is
+// inherited by every process the tab spawns, so a nested claude — one launched
+// by a script or test, in any directory — fires SessionStart under the tab's
+// own session name. Those sessions usually never own a transcript, and
+// adopting one leaves the tab pointing at an id that cannot be resumed, which
+// is how a restart came back with an empty conversation. Requiring the cwd to
+// sit inside the tab's workspace rejects them while still accepting /clear,
+// which reports the same cwd as the session it replaced.
 func (a *App) handleSessionStart(wsID string, msg hookActivityEvent) []tea.Cmd {
 	if msg.AgentType != "" || msg.ClaudeSessionID == "" {
 		return nil
 	}
-	if !a.center.UpdateTabClaudeSessionID(wsID, msg.SessionName, msg.ClaudeSessionID) {
+	if !a.center.UpdateTabClaudeSessionID(wsID, msg.SessionName, msg.ClaudeSessionID, msg.Cwd) {
 		return nil
 	}
 	logging.Info("Refreshed Claude session id for %s → %s", msg.SessionName, msg.ClaudeSessionID)
@@ -152,117 +190,12 @@ func (a *App) handleSessionStart(wsID string, msg hookActivityEvent) []tea.Cmd {
 	return nil
 }
 
-// setHookOutstanding records the latest authoritative background-task count
-// for a workspace. OutstandingUnknown (legacy shell hooks) leaves the previous
-// knowledge untouched; zero deletes the entry to keep the map from growing.
-func (a *App) setHookOutstanding(wsID string, outstanding int) {
-	switch {
-	case outstanding < 0:
-	case outstanding == 0:
-		delete(a.hookOutstanding, wsID)
-	default:
-		a.hookOutstanding[wsID] = outstanding
-	}
-}
-
-// restoreHookOutstanding rebuilds background-work knowledge from restored
-// states: a persisted SubagentWait means the turn ended with live background
-// tasks, so the first idle_prompt after a restart must not false-ping. The
-// exact count is unknown; 1 is enough to gate the idle until real events
 // refresh it (or the reconciler clears a dead session).
 func (a *App) restoreHookOutstanding() {
 	for wsID, evt := range a.hookWorkspaceStates {
 		if evt == hooks.EventSubagentWait {
 			a.hookOutstanding[wsID] = 1
 		}
-	}
-}
-
-// isNeedsInputState reports whether a stored state means the agent is blocked
-// on the user (permission dialog, question, MCP elicitation).
-func isNeedsInputState(evt hooks.EventType) bool {
-	switch evt {
-	case hooks.EventPermissionRequest, hooks.EventNotificationPermission, hooks.EventNotificationElicitation:
-		return true
-	}
-	return false
-}
-
-// applyHookStateTransition updates hookWorkspaceStates for an applied event
-// and reports the user-visible transition.
-//
-// The state is derived from payload truth, not event counting: Stop carries
-// the authoritative count of still-running background tasks (background_tasks
-// since Claude Code 2.1.145), so a turn that ends with live background agents
-// parks in SubagentWait — busy, no ping — and the auto-resumed turn's final
-// Stop clears. SubagentStop is deliberately inert: Claude Code is known to
-// fire phantom/duplicate SubagentStop events after a turn's Stop (upstream
-// #59719, #70151), and any rule that lets SubagentStop set a state creates a
-// busy value with nothing left to clear it.
-func (a *App) applyHookStateTransition(wsID string, msg hookActivityEvent) hookTransition {
-	prev, hadPrev := a.hookWorkspaceStates[wsID]
-	evt := msg.Event
-	switch {
-	case evt == hooks.EventStop || evt == hooks.EventStopFailure:
-		a.setHookOutstanding(wsID, msg.Outstanding)
-		if msg.Outstanding > 0 {
-			a.hookWorkspaceStates[wsID] = hooks.EventSubagentWait
-			return hookTransitionNone
-		}
-		delete(a.hookWorkspaceStates, wsID)
-		// Ping only when leaving a busy state: after needs-input the user was
-		// already pinged, and with no state at all there is nothing to report.
-		if hadPrev && !isNeedsInputState(prev) {
-			return hookTransitionReady
-		}
-		return hookTransitionNone
-
-	case evt == hooks.EventSubagentStop:
-		// Inert for the state; only its outstanding count is trusted (it is
-		// authoritative and assignment-only, so a phantom SubagentStop's own
-		// payload still describes the session truthfully).
-		a.setHookOutstanding(wsID, msg.Outstanding)
-		return hookTransitionNone
-
-	case evt == hooks.EventNotificationIdle:
-		// Claude fires idle_prompt ~60s after the REPL goes quiet — including
-		// while background agents still work (the REPL is idle between
-		// auto-resumes). With outstanding work it must read as still-busy, not
-		// done; the auto-resumed turn's final Stop delivers the real ping.
-		// With nothing outstanding it is the self-healing clear for any
-		// wedged busy state (missed Stop, lost event). It must never wipe a
-		// pending '!': the permission dialog is still on screen.
-		if hadPrev && isNeedsInputState(prev) {
-			return hookTransitionNone
-		}
-		if a.hookOutstanding[wsID] > 0 {
-			a.hookWorkspaceStates[wsID] = hooks.EventSubagentWait
-			return hookTransitionNone
-		}
-		delete(a.hookWorkspaceStates, wsID)
-		if hadPrev {
-			return hookTransitionReady
-		}
-		return hookTransitionNone
-
-	case isNeedsInputState(evt),
-		evt == hooks.EventPreToolUse && msg.Tool == "AskUserQuestion":
-		// AskUserQuestion is a question dialog, not work: it arrives as
-		// PreToolUse (plus PermissionRequest) but blocks on the user.
-		state := evt
-		if evt == hooks.EventPreToolUse {
-			state = hooks.EventPermissionRequest
-		}
-		a.hookWorkspaceStates[wsID] = state
-		if hadPrev && isNeedsInputState(prev) {
-			return hookTransitionNone // already waiting; one ping is enough
-		}
-		return hookTransitionNeedsInput
-
-	default:
-		// Tool activity, prompt submission, subagent start: busy.
-		a.hookWorkspaceStates[wsID] = evt
-		return hookTransitionNone
 	}
 }
 
@@ -309,7 +242,11 @@ func isClearHookEvent(evt hooks.EventType) bool {
 // started at the very same timestamp an agent stopped may drop its first
 // active event — the next tool event restarts the spinner.
 func (a *App) shouldApplyHookEvent(wsID string, evt hooks.EventType, ts time.Time) bool {
-	prev, seen := a.hookLastStamp[wsID]
+	return shouldApplyHookEventFor(a.hookLastStamp, wsID, evt, ts)
+}
+
+func shouldApplyHookEventFor(stamps map[string]hookEventStamp, key string, evt hooks.EventType, ts time.Time) bool {
+	prev, seen := stamps[key]
 	if !seen {
 		return true
 	}
@@ -326,7 +263,43 @@ func (a *App) shouldApplyHookEvent(wsID string, evt hooks.EventType, ts time.Tim
 // records whether the event actually left the workspace cleared (a Stop with
 // outstanding background work is clear-kind but leaves the workspace busy).
 func (a *App) recordHookEvent(wsID string, ts time.Time, cleared bool) {
-	a.hookLastStamp[wsID] = hookEventStamp{at: ts, clear: cleared}
+	recordHookEventFor(a.hookLastStamp, wsID, ts, cleared)
+}
+
+func recordHookEventFor(stamps map[string]hookEventStamp, key string, ts time.Time, cleared bool) {
+	stamps[key] = hookEventStamp{at: ts, clear: cleared}
+}
+
+// recomputeWorkspaceHookState derives the dashboard state from every agent tab
+// in the workspace. A blocked tab wins over a processing tab; processing wins
+// over idle. This prevents one tab's Stop event from clearing another tab.
+func (a *App) recomputeWorkspaceHookState(wsID string, infoBySession map[string]tabSessionInfo) {
+	var active hooks.EventType
+	var latest hookEventStamp
+	for sessionName, evt := range a.hookTabStates {
+		info, ok := infoBySession[sessionName]
+		if !ok || info.WorkspaceID != wsID {
+			continue
+		}
+		if stamp, ok := a.hookTabLastStamp[sessionName]; ok && stamp.at.After(latest.at) {
+			latest = stamp
+		}
+		if isNeedsInputState(evt) {
+			a.hookWorkspaceStates[wsID] = hooks.EventNotificationElicitation
+			a.hookLastStamp[wsID] = latest
+			return
+		}
+		if active == "" && hooks.IsActiveEvent(evt) {
+			active = evt
+		}
+	}
+	if active != "" {
+		a.hookWorkspaceStates[wsID] = active
+		a.hookLastStamp[wsID] = latest
+		return
+	}
+	delete(a.hookWorkspaceStates, wsID)
+	delete(a.hookLastStamp, wsID)
 }
 
 // persistHookState updates the workspace's HookState field and triggers a debounced save.
@@ -343,28 +316,61 @@ func (a *App) persistHookState(wsID string) tea.Cmd {
 	return a.persistWorkspaceTabs(wsID)
 }
 
-// restoreHookStatesFromWorkspaces populates hookWorkspaceStates from persisted
-// workspace HookState fields so that indicators (like '!') survive app restarts.
+// restoreHookStatesFromWorkspaces restores each tab independently, then derives
+// the workspace indicator using the same precedence as live hook events.
 func (a *App) restoreHookStatesFromWorkspaces() {
 	for _, ws := range a.allWorkspaces {
-		if ws.ActivityState == "" {
-			continue
+		wsID := string(ws.ID())
+		foundTabState := false
+		for _, tab := range ws.OpenTabs {
+			if tab.SessionName == "" || tab.ActivityState == "" {
+				continue
+			}
+			foundTabState = true
+			evt := hooks.EventType(tab.ActivityState)
+			a.hookTabStates[tab.SessionName] = evt
+			if evt == hooks.EventSubagentWait {
+				a.hookTabOutstanding[tab.SessionName] = 1
+			}
 		}
-		a.hookWorkspaceStates[string(ws.ID())] = hooks.EventType(ws.ActivityState)
+		if foundTabState {
+			a.recomputeWorkspaceHookState(wsID, a.tabSessionInfoByName())
+		} else if ws.ActivityState != "" {
+			// Read older workspace files which predate per-tab activity.
+			a.hookWorkspaceStates[wsID] = hooks.EventType(ws.ActivityState)
+		}
 	}
 	a.restoreHookOutstanding()
 }
 
 // handleAgentInterrupted clears the hook state for a workspace whose agent was
-// interrupted via Ctrl+C or Esc. Claude Code's Stop hook does not fire on user
-// interrupts, so the spinner would otherwise keep running indefinitely. The
-// clear is silent: the user caused it and is looking at the workspace.
-func (a *App) handleAgentInterrupted(wsID string) []tea.Cmd {
-	delete(a.hookOutstanding, wsID)
-	if _, ok := a.hookWorkspaceStates[wsID]; !ok {
-		return nil
+// interrupted via Ctrl+C or Esc, or whose tab was restarted. Claude Code's Stop
+// hook does not fire on user interrupts, and a restart does not resume the turn
+// that was running, so the spinner would otherwise keep running indefinitely.
+// The clear is silent: the user caused it and is looking at the workspace.
+func (a *App) handleAgentInterrupted(wsID string, sessions ...string) []tea.Cmd {
+	sessionName := ""
+	if len(sessions) > 0 {
+		sessionName = sessions[0]
 	}
-	delete(a.hookWorkspaceStates, wsID)
+	if sessionName != "" {
+		delete(a.hookTabOutstanding, sessionName)
+		delete(a.hookTabStates, sessionName)
+		delete(a.hookTabLastStamp, sessionName)
+		a.center.SetTabHookState(wsID, sessionName, "", false)
+		a.recomputeWorkspaceHookState(wsID, a.tabSessionInfoByName())
+	} else {
+		// Compatibility for callers without a session identity.
+		for session, info := range a.tabSessionInfoByName() {
+			if info.WorkspaceID == wsID {
+				delete(a.hookTabOutstanding, session)
+				delete(a.hookTabStates, session)
+				delete(a.hookTabLastStamp, session)
+			}
+		}
+		delete(a.hookWorkspaceStates, wsID)
+	}
+	delete(a.hookOutstanding, wsID)
 	var cmds []tea.Cmd
 	if cmd := a.persistHookState(wsID); cmd != nil {
 		cmds = append(cmds, cmd)
@@ -385,4 +391,24 @@ func (a *App) hookActiveIDs() map[string]bool {
 		}
 	}
 	return active
+}
+
+// renameHookSessions moves per-tab hook state to the tabs' new session names.
+// Left under the old name, a tab busy at the moment of a rename would count as
+// two tabs, and the stale one would spin until the reconciler cleared it.
+func (a *App) renameHookSessions(renamed map[string]string) {
+	for oldName, newName := range renamed {
+		if evt, ok := a.hookTabStates[oldName]; ok {
+			a.hookTabStates[newName] = evt
+			delete(a.hookTabStates, oldName)
+		}
+		if stamp, ok := a.hookTabLastStamp[oldName]; ok {
+			a.hookTabLastStamp[newName] = stamp
+			delete(a.hookTabLastStamp, oldName)
+		}
+		if n, ok := a.hookTabOutstanding[oldName]; ok {
+			a.hookTabOutstanding[newName] = n
+			delete(a.hookTabOutstanding, oldName)
+		}
+	}
 }

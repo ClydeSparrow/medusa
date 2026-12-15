@@ -68,6 +68,8 @@ func TestShouldMatchTicketNamesOnlyAtTheKeyBoundary(t *testing.T) {
 		{"longer number", "PE-4140", "PE-41406-pre-rebase", ""},
 		{"no separator", "PE-41406", "PE-41406x", ""},
 		{"free-text name", "profit-rules-CRUD", "profit-rules-CRUD-2", ""},
+		{"lobby name with slug", "PE-41406-fix-rounding", "PE-41406_split", "1:name"},
+		{"lobby name never claims a longer number", "PE-4140-fix", "PE-41406-pre-rebase", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,6 +77,28 @@ func TestShouldMatchTicketNamesOnlyAtTheKeyBoundary(t *testing.T) {
 			got := collect(t, RelatedQuery{Branch: "other", TicketKey: TicketKeyOf(tc.workspace)}, src)
 			if got != tc.expectedOutput {
 				t.Fatalf("got %q, want %q", got, tc.expectedOutput)
+			}
+		})
+	}
+}
+
+// Breaks if a lobby-style name loses its key, or a key is cut out of a longer
+// number or a name with no separator after it.
+func TestShouldReadTicketKeyFromNamePrefix(t *testing.T) {
+	cases := []struct {
+		name, workspace, expectedOutput string
+	}{
+		{"bare key", "PE-41406", "PE-41406"},
+		{"dash slug", "PE-1234-fix-rounding", "PE-1234"},
+		{"underscore slug", "PE-1234_split", "PE-1234"},
+		{"no separator", "PE-1234x", ""},
+		{"free text", "profit-rules-CRUD", ""},
+		{"lowercase", "pe-1234-fix", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := TicketKeyOf(tc.workspace); got != tc.expectedOutput {
+				t.Fatalf("TicketKeyOf(%q) = %q, want %q", tc.workspace, got, tc.expectedOutput)
 			}
 		})
 	}

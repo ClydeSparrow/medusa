@@ -54,7 +54,7 @@ func (p *mrPass) workspace(c mrCandidate) []git.RepoChecks {
 	}
 	for _, r := range c.repos {
 		pr := p.repo(r)
-		pushed := func(branch string) bool { return git.HasUpstream(r.dir, branch) }
+		pushed := func(branch string) bool { return git.BranchHasUpstream(r.dir, branch) }
 		q := git.RelatedQuery{
 			Branch: r.branch, TicketKey: c.ticketKey, DefaultBranch: pr.defaultBranch,
 			Pins: r.pins, FallbackLookup: pushed(r.branch),

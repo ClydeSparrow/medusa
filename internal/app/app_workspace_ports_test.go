@@ -83,7 +83,7 @@ func TestLoadWorkspaces_PersistsAllocatedPortsAndKeepsThemAcrossRestart(t *testi
 		if second[ws.Name] != want {
 			t.Errorf("%s record port after restart = %d, want %d", ws.Name, second[ws.Name], want)
 		}
-		if got, _ := restarted.scripts.Ports().GetPort(ws.Root()); got != want {
+		if got, _ := restarted.scripts.Ports().GetPort(process.PortKey(ws)); got != want {
 			t.Errorf("%s allocator port after restart = %d, want %d", ws.Name, got, want)
 		}
 	}
@@ -117,7 +117,7 @@ func TestDeleteWorkspace_RunsTeardownBeforeRemovalAndReleasesPort(t *testing.T) 
 	a.scripts.SetProfilesRoot(profilesRoot)
 	ws := data.NewWorkspace("feat", "feat", "main", repo, worktree)
 	ws.Profile = "work"
-	a.allocateWorkspacePort(ws)
+	a.assignNewWorkspacePort(ws)
 	if err := env.store.Save(ws); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestDeleteWorkspace_RunsTeardownBeforeRemovalAndReleasesPort(t *testing.T) 
 	if _, err := os.Stat(worktree); !os.IsNotExist(err) {
 		t.Errorf("worktree still present after delete: %v", err)
 	}
-	if _, ok := a.scripts.Ports().GetPort(worktree); ok {
+	if _, ok := a.scripts.Ports().GetPort(process.PortKey(ws)); ok {
 		t.Error("port not released after delete")
 	}
 }

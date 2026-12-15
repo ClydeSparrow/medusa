@@ -12,7 +12,6 @@ import (
 	appPty "github.com/Skowt/medusa/internal/pty"
 	"github.com/Skowt/medusa/internal/tmux"
 	"github.com/Skowt/medusa/internal/ui/common"
-	"github.com/Skowt/medusa/internal/vterm"
 )
 
 // updateLaunchAgent handles messages.LaunchAgent.
@@ -49,20 +48,16 @@ func (m *Model) updatePtyTabReattachResult(msg ptyTabReattachResult) (*Model, te
 	rows := tm.Height
 	cols := tm.Width
 	tab.mu.Lock()
-	createdTerminal := false
+	fullscreen := msg.Fullscreen || isFullscreenAssistant(tab.Assistant)
 	if tab.Terminal == nil {
-		tab.Terminal = vterm.New(cols, rows)
-		createdTerminal = true
+		tab.Terminal = newThemedVTerm(cols, rows)
+	} else {
+		// A new tmux client is about to attach to this vterm; what the old
+		// one enabled no longer holds (see SyncAgentFocus).
+		tab.Terminal.ResetClientModes()
 	}
 	if tab.Terminal != nil {
-		// The tmux client this vterm reads from enters the alt screen at attach
-		// whatever the agent does, so scrollback must not be gated on AltScreen.
-		// Frame-painting agents are excluded by AppFullscreen/mouse reporting.
-		tab.Terminal.AllowAltScreenScrollback = true
-		tab.Terminal.AppFullscreen = msg.Fullscreen
-		if createdTerminal {
-			tab.Terminal.PrependScrollback(msg.ScrollbackCapture)
-		}
+		tab.Terminal.AppFullscreen = fullscreen
 	}
 	tab.Agent = msg.Agent
 	tab.SessionName = msg.Agent.Session
@@ -71,11 +66,11 @@ func (m *Model) updatePtyTabReattachResult(msg ptyTabReattachResult) (*Model, te
 	}
 	tab.Detached = false
 	tab.Running = true
-	tab.Fullscreen = msg.Fullscreen
+	tab.Fullscreen = fullscreen
+	tab.FrameRendering = fullscreen
 	tab.Chrome = msg.Chrome
 	tab.monitorDirty = true
 	tab.autoRestartAttempt = 0
-	tab.WorkspaceRenamed = false
 	tab.mu.Unlock()
 
 	if tab.Terminal != nil && msg.Agent.Terminal != nil {
@@ -210,11 +205,7 @@ func (m *Model) updateTabAutoRestart(msg tabAutoRestart) (*Model, tea.Cmd) {
 	tab.mu.Lock()
 	sessionName := tab.SessionName
 	claudeSessionID := tab.ClaudeSessionID
-	tabIsolated := tab.Isolated
-	tabAllowUnsandboxed := tab.AllowUnsandboxedCommands
-	tabPermissionMode := tab.PermissionMode
-	tabFullscreen := tab.Fullscreen
-	tabChrome := tab.Chrome
+	tabOptions := agentTabOptionsFromTab(tab)
 	tab.autoRestartAttempt = msg.Attempt
 	tab.mu.Unlock()
 
@@ -243,21 +234,15 @@ func (m *Model) updateTabAutoRestart(msg tabAutoRestart) (*Model, tea.Cmd) {
 	termHeight := tm.Height
 	assistant := tab.Assistant
 	attempt := msg.Attempt
-	fullscreen := tabFullscreen && appPty.AgentType(assistant) == appPty.AgentClaude
-	chrome := tabChrome && appPty.AgentType(assistant) == appPty.AgentClaude
+	tabOptions = tabOptions.forAssistant(assistant)
+	fullscreen := isFullscreenAssistant(assistant)
 
 	logging.Info("Auto-restart attempt %d/%d for tab %s", attempt, tabAutoRestartMax, tabID)
 
 	return m, func() tea.Msg {
 		_ = tmux.KillSession(sessionName, tmuxOpts)
 
-		agentOpts := appPty.AgentOptions{
-			Isolated:                 tabIsolated,
-			AllowUnsandboxedCommands: tabAllowUnsandboxed,
-			PermissionMode:           tabPermissionMode,
-			Fullscreen:               fullscreen,
-			Chrome:                   chrome,
-		}
+		agentOpts := tabOptions.agentOptions()
 		if claudeSessionID != "" {
 			agentOpts.ClaudeSessionID = claudeSessionID
 			agentOpts.Resume = true
@@ -281,17 +266,15 @@ func (m *Model) updateTabAutoRestart(msg tabAutoRestart) (*Model, tea.Cmd) {
 			}
 		}
 
-		scrollback, _ := tmux.CapturePane(sessionName, tmuxOpts)
 		return ptyTabReattachResult{
-			WorkspaceID:       string(ws.ID()),
-			TabID:             tabID,
-			Agent:             agent,
-			Rows:              termHeight,
-			Cols:              termWidth,
-			ScrollbackCapture: scrollback,
-			ClaudeSessionID:   claudeSessionID,
-			Fullscreen:        fullscreen,
-			Chrome:            chrome,
+			WorkspaceID:     string(ws.ID()),
+			TabID:           tabID,
+			Agent:           agent,
+			Rows:            termHeight,
+			Cols:            termWidth,
+			ClaudeSessionID: claudeSessionID,
+			Fullscreen:      fullscreen,
+			Chrome:          tabOptions.Chrome,
 		}
 	}
 }

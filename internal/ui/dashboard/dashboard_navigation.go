@@ -15,6 +15,10 @@ func isSelectable(r Row) bool {
 	switch r.Type {
 	case RowSpacer, RowHome:
 		return false
+	case RowNewGroup:
+		// A drop target, not a button: it only exists mid-drag, and `g` already
+		// covers grouping a workspace from the keyboard.
+		return false
 	case RowSectionHeader:
 		return r.IsUserGroup
 	default:
@@ -33,6 +37,50 @@ func (m *Model) findSelectableRow(from, dir int) int {
 		}
 	}
 	return -1
+}
+
+// NextVisibleWorkspace picks the workspace to land on when the one with the
+// given ID goes away: the nearest live row below it, else the nearest above.
+// Only rows on screen count, so a member of a collapsed group is never chosen.
+// When the workspace has no row of its own (its group is collapsed), the first
+// visible live workspace is used. nil means nothing visible is left.
+// alsoGone names workspaces leaving at the same time, which are skipped too.
+func (m *Model) NextVisibleWorkspace(id string, alsoGone ...string) *data.Workspace {
+	gone := map[string]bool{id: true}
+	for _, other := range alsoGone {
+		gone[other] = true
+	}
+	eligible := func(row Row) bool {
+		ws := row.Workspace
+		if row.Type != RowWorkspace || ws == nil || gone[string(ws.ID())] {
+			return false
+		}
+		if ws.Archived() || ws.IsOrphaned() {
+			return false
+		}
+		_, creating := m.creatingWorkspaces[string(ws.ID())]
+		return !creating && !m.deletingWorkspaces[string(ws.ID())]
+	}
+
+	origin := -1
+	for i, row := range m.rows {
+		if row.Type == RowWorkspace && row.Workspace != nil && string(row.Workspace.ID()) == id {
+			origin = i
+			break
+		}
+	}
+
+	for i := origin + 1; i < len(m.rows); i++ {
+		if eligible(m.rows[i]) {
+			return m.rows[i].Workspace
+		}
+	}
+	for i := origin - 1; i >= 0; i-- {
+		if eligible(m.rows[i]) {
+			return m.rows[i].Workspace
+		}
+	}
+	return nil
 }
 
 // moveCursor moves the cursor by delta, skipping non-selectable rows
@@ -108,7 +156,27 @@ func (m *Model) activeRowLineCount(ws *data.Workspace, selected bool) int {
 	return lines
 }
 
-func (m *Model) rowIndexAt(screenX, screenY int) (int, int, bool) {
+// rowAreaHeight returns the height of the scrollable row region in content
+// coordinates. Hit-testing and drag auto-scroll both need it, and they have to
+// agree: a drag that auto-scrolls on a different edge than the one hit-testing
+// stops at would carry a row into a band where nothing is droppable.
+func (m *Model) rowAreaHeight() (int, bool) {
+	innerHeight := m.height - 2
+	if innerHeight <= 0 {
+		return 0, false
+	}
+	height := innerHeight - m.toolbarHeight() - m.helpLineCount()
+	if height < 1 {
+		height = 1
+	}
+	return height, true
+}
+
+// rowAreaHit converts screen coordinates into the row area's content Y, along
+// with the area's height, or reports false for a point outside it. Row
+// hit-testing and the group drag share it so they cannot disagree on where the
+// droppable region ends.
+func (m *Model) rowAreaHit(screenX, screenY int) (int, int, bool) {
 	borderTop := 1
 	borderLeft := 1
 	borderRight := 1
@@ -119,29 +187,24 @@ func (m *Model) rowIndexAt(screenX, screenY int) (int, int, bool) {
 	contentY := screenY - borderTop
 
 	contentWidth := m.width - (borderLeft + borderRight + paddingLeft + paddingRight)
-	innerHeight := m.height - 2
-	if contentWidth <= 0 || innerHeight <= 0 {
-		return -1, 0, false
+	rowAreaHeight, ok := m.rowAreaHeight()
+	if contentWidth <= 0 || !ok {
+		return 0, 0, false
 	}
 	if contentX < 0 || contentX >= contentWidth {
-		return -1, 0, false
+		return 0, 0, false
 	}
-	if contentY < 0 || contentY >= innerHeight {
-		return -1, 0, false
-	}
-
-	helpHeight := m.helpLineCount()
-	toolbarHeight := m.toolbarHeight()
-	rowAreaHeight := innerHeight - toolbarHeight - helpHeight
-	if rowAreaHeight < 1 {
-		rowAreaHeight = 1
-	}
-
 	if contentY < 0 || contentY >= rowAreaHeight {
+		return 0, 0, false
+	}
+	return contentY, rowAreaHeight, true
+}
+
+func (m *Model) rowIndexAt(screenX, screenY int) (int, int, bool) {
+	rowY, rowAreaHeight, ok := m.rowAreaHit(screenX, screenY)
+	if !ok {
 		return -1, 0, false
 	}
-
-	rowY := contentY
 
 	archivedStart := m.archivedSectionStart()
 	archivedLines := m.archivedSectionLineCount()
@@ -211,6 +274,9 @@ func (m *Model) previewCurrentRow() tea.Cmd {
 				Workspace: row.Workspace,
 			}
 		}
+	case RowLobby:
+		ws := row.Workspace
+		return func() tea.Msg { return messages.WorkspacePreviewed{Workspace: ws} }
 	case RowCreate, RowCreateFromTicket:
 		return func() tea.Msg { return messages.ShowWelcome{} }
 	}
@@ -258,6 +324,11 @@ func (m *Model) activateRow(viaClick bool) tea.Cmd {
 				Workspace: ws,
 				ViaClick:  viaClick,
 			}
+		}
+	case RowLobby:
+		ws := row.Workspace
+		return func() tea.Msg {
+			return messages.WorkspaceActivated{Workspace: ws, ViaClick: viaClick}
 		}
 	case RowCreate:
 		return func() tea.Msg {
@@ -310,51 +381,6 @@ func (m *Model) handleDelete() tea.Cmd {
 	return nil
 }
 
-// handleMove moves the row under the cursor by delta positions: a workspace
-// within its own section, or a whole group among the other groups. Moves clamp
-// at the section boundaries, so a workspace never changes group this way.
-func (m *Model) handleMove(delta int) tea.Cmd {
-	if delta == 0 || m.cursor >= len(m.rows) {
-		return nil
-	}
-
-	row := m.rows[m.cursor]
-	switch {
-	case row.Type == RowWorkspace && row.Workspace != nil:
-		if row.Workspace.Archived() || row.Workspace.IsOrphaned() {
-			return nil // those sections order themselves
-		}
-		ws := row.Workspace
-		return func() tea.Msg {
-			return messages.MoveWorkspace{Workspace: ws, Delta: delta}
-		}
-	case row.Type == RowSectionHeader && row.IsUserGroup:
-		label := labelToKey(row.Label)
-		order := m.GroupOrder()
-		return func() tea.Msg {
-			return messages.MoveGroup{Label: label, Order: order, Delta: delta}
-		}
-	}
-
-	return nil
-}
-
-// handleShowJournal opens the journal of the group header under the cursor.
-// Ungrouped is a display bucket rather than a label, so it has no journal.
-func (m *Model) handleShowJournal() tea.Cmd {
-	if m.cursor < 0 || m.cursor >= len(m.rows) {
-		return nil
-	}
-	row := m.rows[m.cursor]
-	if row.Type != RowSectionHeader || !row.IsUserGroup || row.Label == ungroupedLabel {
-		return nil
-	}
-	label := labelToKey(row.Label)
-	return func() tea.Msg {
-		return messages.ShowGroupJournal{Label: label}
-	}
-}
-
 // handleSetProfile opens the profile dialog for the current workspace
 func (m *Model) handleSetProfile() tea.Cmd {
 	if m.cursor >= len(m.rows) {
@@ -389,21 +415,7 @@ func (m *Model) handleToggleStatus() tea.Cmd {
 	row := m.rows[m.cursor]
 	if row.Type == RowWorkspace && row.Workspace != nil {
 		ws := row.Workspace
-		var next data.WorkspaceStatus
-		switch ws.Status {
-		case data.StatusNone, data.StatusStarted:
-			next = data.StatusBlocked
-		case data.StatusBlocked:
-			next = data.StatusReview
-		case data.StatusReview:
-			next = data.StatusMerged
-		case data.StatusMerged:
-			next = data.StatusNone
-		case data.StatusArchived:
-			next = data.StatusNone
-		default:
-			next = data.StatusStarted
-		}
+		next := data.NextStatus(ws.Status)
 		return func() tea.Msg {
 			return messages.SetWorkspaceStatus{Workspace: ws, Status: next}
 		}

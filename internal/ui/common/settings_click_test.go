@@ -26,11 +26,9 @@ func TestSettingsDialog_ClickHitsIntendedRow(t *testing.T) {
 		false, // hideSidebar
 		false, // hideTerminal
 		false, // autoStartAgent
-		false, // syncPlugins
-		true,  // globalPerms — so "Edit" link is clickable
-		false, // compoundApprove
 		"",    // sound
 		false, // tmuxPersistence
+		false, // ideAlwaysOpen
 	)
 	d.SetSize(termW, termH)
 	d.Show()
@@ -79,11 +77,8 @@ func TestSettingsDialog_ClickHitsIntendedRow(t *testing.T) {
 		{"groupRetro", settingsItemGroupRetro,
 			func() bool { return d.groupRetro },
 			func() bool { return false }},
-		{"syncPlugins", settingsItemSyncPlugins,
-			func() bool { return d.syncProfilePlugins },
-			func() bool { return false }},
-		{"compoundApprove", settingsItemCompoundApprove,
-			func() bool { return d.compoundApprove },
+		{"ideAlwaysOpen", settingsItemIDEAlwaysOpen,
+			func() bool { return d.ideAlwaysOpen },
 			func() bool { return false }},
 		{"autoStart", settingsItemAutoStart,
 			func() bool { return d.autoStartAgent },

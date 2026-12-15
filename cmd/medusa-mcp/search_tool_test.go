@@ -27,7 +27,8 @@ func TestServeToolsListDescribesSearchTool(t *testing.T) {
 	enum, _ := kind["enum"].([]any)
 	var kinds []string
 	for _, v := range enum {
-		kinds = append(kinds, v.(string))
+		name, _ := v.(string)
+		kinds = append(kinds, name)
 	}
 	if !strings.Contains(strings.Join(kinds, ","), "system") {
 		t.Errorf("kind enum = %v, want system included", kinds)

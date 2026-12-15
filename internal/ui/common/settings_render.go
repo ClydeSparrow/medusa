@@ -24,31 +24,19 @@ func (s *SettingsDialog) build() *LineBuilder {
 	s.appendCheckbox(b, settingsItemKeymap, s.showKeymapHints, "Show keymap hints")
 	s.appendCheckbox(b, settingsItemHideSidebar, s.hideSidebar, "Hide sidebar")
 	s.appendCheckbox(b, settingsItemHideTerminal, s.hideTerminal, "Hide terminal")
+	s.appendCheckbox(b, settingsItemIDEAlwaysOpen, s.ideAlwaysOpen, s.ideAlwaysOpenLabel())
 	s.appendCheckbox(b, settingsItemGroupRetro, s.groupRetro, "Group retro bundles (T on a group header)")
-	b.Blank()
-
-	// ── Shared Config ────────────────────────────────────────
-	b.Append("", label.Render("Shared Config"))
-	s.appendCheckbox(b, settingsItemSyncPlugins, s.syncProfilePlugins, "Sync plugins & skills across profiles")
-	s.appendCheckbox(b, settingsItemGlobalPerms, s.globalPerms, "Global allow/deny list")
-	b.Append("", muted.Render("  Share permissions across sessions"))
-	if s.globalPerms {
-		s.appendLink(b, settingsItemEditPermissions, muted, "  [Edit Global Allow/Deny List]")
-	} else {
-		disabled := lipgloss.NewStyle().Foreground(ColorMuted)
-		b.Append("", disabled.Render("  [Edit Global Allow/Deny List]"))
-	}
 	b.Blank()
 
 	// ── Agents ───────────────────────────────────────────────
 	b.Append("", label.Render("Agents"))
-	s.appendCheckbox(b, settingsItemCompoundApprove, s.compoundApprove, "Auto-split compound commands for permission checks")
-
 	soundLabel := "None"
 	if s.notificationSound != "" {
 		soundLabel = s.notificationSound
 	}
 	s.appendLink(b, settingsItemNotificationSound, muted, "[Notification sound: "+soundLabel+"]")
+	s.appendCheckbox(b, settingsItemLobby, s.lobbyEnabled, "Show a Lobby agent for each profile")
+	s.appendCheckbox(b, settingsItemLobbyInMonitor, s.lobbyInMonitor, "Show Lobby agents in the monitor")
 	b.Blank()
 
 	// ── Tmux ─────────────────────────────────────────────────
@@ -156,4 +144,14 @@ func (s *SettingsDialog) recordHit(item settingsItem, b *LineBuilder) {
 
 func itemID(item settingsItem) string {
 	return strconv.Itoa(int(item))
+}
+
+// ideAlwaysOpenLabel names the IDE the checkbox commits to when one has been
+// picked before. Without a name the setting only says what it will do once the
+// first pick happens, which is exactly what it does.
+func (s *SettingsDialog) ideAlwaysOpenLabel() string {
+	if s.ideName != "" {
+		return "Always open " + s.ideName + " without asking"
+	}
+	return "Always open the last IDE without asking"
 }

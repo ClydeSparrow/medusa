@@ -1,8 +1,11 @@
 package pty
 
 import (
+	"reflect"
 	"testing"
 
+	"github.com/Skowt/medusa/internal/config"
+	"github.com/Skowt/medusa/internal/data"
 	"github.com/Skowt/medusa/internal/process"
 )
 
@@ -43,5 +46,30 @@ func TestWorkspacePortEnv_MatchesAllocatorAcrossReaders(t *testing.T) {
 	want := "WORKSPACE_PORT=6210"
 	if env[0] != want {
 		t.Errorf("agent env = %v, want %s (matching script port %d)", env, want, scriptPort)
+	}
+}
+
+// Break caught: a headless (CLI or lobby) launch, which has no shared
+// allocator, handing the agent a port other than the one persisted on the
+// workspace — the one its run scripts were started on.
+func TestShouldReusePersistedPortForHeadlessLaunch(t *testing.T) {
+	cfg := &config.Config{PortStart: 6200, PortRangeSize: 10}
+	cases := []struct {
+		name           string
+		persisted      int
+		expectedOutput []string
+	}{
+		{"persisted port", 6230, []string{"WORKSPACE_PORT=6230", "WORKSPACE_PORT_RANGE=6230-6239"}},
+		{"no persisted port", 0, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := data.NewWorkspace("alpha", "alpha", "main", "/repo", "/wt/alpha")
+			ws.Port = tc.persisted
+			got := workspacePortEnv(launchPorts(cfg, ws, nil), process.PortKey(ws))
+			if !reflect.DeepEqual(got, tc.expectedOutput) {
+				t.Errorf("port env = %v, want %v", got, tc.expectedOutput)
+			}
+		})
 	}
 }

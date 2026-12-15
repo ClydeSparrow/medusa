@@ -1,9 +1,11 @@
 package pty
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
+	"github.com/Skowt/medusa/internal/config"
 	"github.com/Skowt/medusa/internal/data"
 	"github.com/Skowt/medusa/internal/logging"
 	"github.com/Skowt/medusa/internal/process"
@@ -26,9 +28,14 @@ var agentClientEnv = []string{
 // (new-session -e) so the shell the pane drops to after the agent exits keeps
 // them, and the client env stays workspace-free.
 func agentTerminalLaunch(sessionName string, ws *data.Workspace, fullCommand string, tags tmux.SessionTags, sessionEnv []string) (string, []string) {
-	paneEnv := append(workspaceIdentityEnv(ws), sessionEnv...)
-	command := tmux.ClientCommandWithEnv(sessionName, ws.Root(), fullCommand, tmux.DefaultOptions(), tags, paneEnv)
+	command := tmux.ClientCommandWithEnv(sessionName, ws.Root(), fullCommand, tmux.DefaultOptions(), tags, agentPaneEnv(ws, sessionEnv))
 	return command, append([]string(nil), agentClientEnv...)
+}
+
+// agentPaneEnv is everything an agent's tmux session carries: the workspace
+// identity, then the port and profile env.
+func agentPaneEnv(ws *data.Workspace, sessionEnv []string) []string {
+	return append(workspaceIdentityEnv(ws), sessionEnv...)
 }
 
 // workspaceIdentityEnv names the workspace a session belongs to.
@@ -45,7 +52,7 @@ var envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // port and the workspace profile's medusa-profile.json env, expanded against
 // the same workspace env the setup scripts get.
 func agentSessionEnv(ports *process.PortAllocator, profilesRoot string, ws *data.Workspace) []string {
-	env := workspacePortEnv(ports, ws.Root())
+	env := workspacePortEnv(ports, process.PortKey(ws))
 	builder := process.NewEnvBuilder(ports)
 	builder.SetProfilesRoot(profilesRoot)
 	return append(env, builder.ProfileEnv(ws)...)
@@ -69,4 +76,39 @@ func envAssignments(env []string) string {
 		b.WriteString(name + "=" + shellutil.Quote(value) + " ")
 	}
 	return b.String()
+}
+
+// SetPortAllocator wires the shared port allocator so launched agents receive
+// WORKSPACE_PORT. Pass the ScriptRunner's own allocator (Ports()); a separate
+// one would hand out ports that don't match the scripts'.
+func (m *AgentManager) SetPortAllocator(p *process.PortAllocator) {
+	m.ports = p
+}
+
+// workspacePortEnv returns the WORKSPACE_PORT / WORKSPACE_PORT_RANGE assignments
+// for ws, or nil when no allocator is wired. Kept separate so the launch env is
+// unit-testable without a tmux session.
+func workspacePortEnv(ports *process.PortAllocator, key string) []string {
+	if ports == nil || key == "" {
+		return nil
+	}
+	port, rangeEnd := ports.PortRange(key)
+	return []string{
+		fmt.Sprintf("WORKSPACE_PORT=%d", port),
+		fmt.Sprintf("WORKSPACE_PORT_RANGE=%d-%d", port, rangeEnd),
+	}
+}
+
+// launchPorts is the allocator an agent's WORKSPACE_PORT comes from. The TUI
+// passes the ScriptRunner's shared one. A headless launch has none, so it
+// reuses the port persisted on the workspace record, which is the one the
+// TUI's scripts were started on; a workspace with no persisted port gets no
+// port env rather than a guessed one that could collide.
+func launchPorts(cfg *config.Config, ws *data.Workspace, shared *process.PortAllocator) *process.PortAllocator {
+	if shared != nil || ws.Port <= 0 {
+		return shared
+	}
+	ports := process.NewPortAllocator(cfg.PortStart, cfg.PortRangeSize)
+	ports.Seed([]process.PortSeed{{Key: process.PortKey(ws), Port: ws.Port}})
+	return ports
 }

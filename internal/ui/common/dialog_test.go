@@ -161,48 +161,31 @@ func TestDialogInputClickCancelAfterLongDescriptions(t *testing.T) {
 	}
 }
 
-// newLaunchOptionsDialog mirrors the New Claude Tab layout: a select plus
-// Fullscreen and Chrome checkboxes in slots 3 and 4.
-func newLaunchOptionsDialog() *Dialog {
-	d := NewInputDialog("customize", "New Claude Tab", "")
-	d.SetInputHidden(true)
-	d.SetSelect("Starting Mode:", []SelectOption{{Value: "auto", Label: "Auto"}}, "auto")
-	d.SetCheckbox3("Fullscreen TUI", true)
-	d.SetCheckbox4("Chrome", false)
-	d.SetSize(120, 40)
-	d.Show()
-	return d
-}
-
-func TestDialogCheckbox4TogglesOnClick(t *testing.T) {
-	d := newLaunchOptionsDialog()
-
-	_ = clickRegion(t, d, dialogIDCheckbox4)
-
-	if !d.Checkbox4Value() {
-		t.Fatal("clicking checkbox 4 must toggle it on")
+// TestWordWrapKeepsExplicitLineBreaks: a description with two parallel
+// statements is written as two lines so the reader can scan them. strings.Fields
+// used to fold the break away and reflow both into one paragraph.
+func TestWordWrapKeepsExplicitLineBreaks(t *testing.T) {
+	got := wordWrap("On: keeps your repo as it is.\nOff: works in the repo itself.", 60)
+	want := []string{"On: keeps your repo as it is.", "Off: works in the repo itself."}
+	if len(got) != len(want) {
+		t.Fatalf("wordWrap = %q, want %q", got, want)
 	}
-	if !d.Checkbox3Value() {
-		t.Fatal("clicking checkbox 4 must not touch checkbox 3")
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("line %d = %q, want %q", i, got[i], want[i])
+		}
 	}
 }
 
-// TestDialogCheckbox4KeyboardToggleAndResult walks the focus ring onto the
-// fourth checkbox, toggles it with space, and checks it lands in the result.
-func TestDialogCheckbox4KeyboardToggleAndResult(t *testing.T) {
-	d := newLaunchOptionsDialog()
-
-	for d.currentFocusIdx() != 4 {
-		d.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+// A break the author did not ask for still wraps on width.
+func TestWordWrapStillWrapsOnWidth(t *testing.T) {
+	got := wordWrap("one two three four five six", 10)
+	if len(got) < 3 {
+		t.Fatalf("wordWrap = %q, want it broken across several lines", got)
 	}
-	d.Update(tea.KeyPressMsg{Code: ' ', Text: " "})
-	d.Update(tea.KeyPressMsg{Code: tea.KeyTab})
-	if d.currentFocusIdx() != focusSlotSelect {
-		t.Fatalf("focus after checkbox 4 = %d, want the select slot", d.currentFocusIdx())
-	}
-
-	res, ok := d.submitInput(true)().(DialogResult)
-	if !ok || !res.Checkbox4Value || !res.Checkbox3Value {
-		t.Fatalf("result must carry both launch checkboxes: %+v", res)
+	for _, line := range got {
+		if len(line) > 10 {
+			t.Errorf("line %q exceeds the width", line)
+		}
 	}
 }

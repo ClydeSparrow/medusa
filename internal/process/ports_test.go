@@ -92,7 +92,7 @@ func TestPortAllocator_ConcurrentAccess(t *testing.T) {
 
 func TestPortAllocator_SeedKeepsPersistedPorts(t *testing.T) {
 	p := NewPortAllocator(6200, 10)
-	if rejected := p.Seed([]PortSeed{{Root: "/a", Port: 6220}, {Root: "/b", Port: 6200}}); rejected != nil {
+	if rejected := p.Seed([]PortSeed{{Key: "/a", Port: 6220}, {Key: "/b", Port: 6200}}); rejected != nil {
 		t.Fatalf("Seed() rejected = %v, want none", rejected)
 	}
 	for root, want := range map[string]int{"/a": 6220, "/b": 6200} {
@@ -108,10 +108,10 @@ func TestPortAllocator_AllocationSkipsSeededRanges(t *testing.T) {
 		seeds []PortSeed
 		want  int
 	}{
-		{name: "first slot taken", seeds: []PortSeed{{Root: "/a", Port: 6200}}, want: 6210},
-		{name: "gap reused", seeds: []PortSeed{{Root: "/a", Port: 6210}}, want: 6200},
-		{name: "off-grid seed blocks both slots it overlaps", seeds: []PortSeed{{Root: "/a", Port: 6205}}, want: 6220},
-		{name: "consecutive taken", seeds: []PortSeed{{Root: "/a", Port: 6200}, {Root: "/b", Port: 6210}}, want: 6220},
+		{name: "first slot taken", seeds: []PortSeed{{Key: "/a", Port: 6200}}, want: 6210},
+		{name: "gap reused", seeds: []PortSeed{{Key: "/a", Port: 6210}}, want: 6200},
+		{name: "off-grid seed blocks both slots it overlaps", seeds: []PortSeed{{Key: "/a", Port: 6205}}, want: 6220},
+		{name: "consecutive taken", seeds: []PortSeed{{Key: "/a", Port: 6200}, {Key: "/b", Port: 6210}}, want: 6220},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -130,16 +130,16 @@ func TestPortAllocator_AllocationSkipsSeededRanges(t *testing.T) {
 func TestPortAllocator_StableAcrossRestart(t *testing.T) {
 	before := NewPortAllocator(6200, 10)
 	persisted := []PortSeed{
-		{Root: "/a", Port: before.AllocatePort("/a")},
-		{Root: "/b", Port: before.AllocatePort("/b")},
+		{Key: "/a", Port: before.AllocatePort("/a")},
+		{Key: "/b", Port: before.AllocatePort("/b")},
 	}
 
 	after := NewPortAllocator(6200, 10)
 	after.AllocatePort("/early") // an agent launch racing the load takes 6200
 	after.Seed(persisted)
 	for _, s := range persisted {
-		if got := after.AllocatePort(s.Root); got != s.Port {
-			t.Errorf("after restart AllocatePort(%s) = %d, want persisted %d", s.Root, got, s.Port)
+		if got := after.AllocatePort(s.Key); got != s.Port {
+			t.Errorf("after restart AllocatePort(%s) = %d, want persisted %d", s.Key, got, s.Port)
 		}
 	}
 	if got := after.AllocatePort("/early"); got == persisted[0].Port || got == persisted[1].Port {
@@ -149,7 +149,7 @@ func TestPortAllocator_StableAcrossRestart(t *testing.T) {
 
 func TestPortAllocator_SeedRejectsCollidingSeed(t *testing.T) {
 	p := NewPortAllocator(6200, 10)
-	rejected := p.Seed([]PortSeed{{Root: "/a", Port: 6200}, {Root: "/b", Port: 6200}})
+	rejected := p.Seed([]PortSeed{{Key: "/a", Port: 6200}, {Key: "/b", Port: 6200}})
 	if len(rejected) != 1 || rejected[0] != "/b" {
 		t.Fatalf("Seed() rejected = %v, want [/b]", rejected)
 	}
@@ -163,7 +163,7 @@ func TestPortAllocator_SeedRejectsCollidingSeed(t *testing.T) {
 func TestPortAllocator_SeedEvictsStaleRoot(t *testing.T) {
 	p := NewPortAllocator(6200, 10)
 	p.AllocatePort("/old")
-	if rejected := p.Seed([]PortSeed{{Root: "/new", Port: 6200}}); rejected != nil {
+	if rejected := p.Seed([]PortSeed{{Key: "/new", Port: 6200}}); rejected != nil {
 		t.Fatalf("Seed() rejected = %v, want none", rejected)
 	}
 	if _, ok := p.GetPort("/old"); ok {

@@ -7,20 +7,19 @@ import (
 
 // Paths holds all the file system paths used by the application
 type Paths struct {
-	Home                  string // ~/.medusa
-	WorkspacesRoot        string // ~/.medusa/workspaces
-	RegistryPath          string // ~/.medusa/workspaces.json
-	MetadataRoot          string // ~/.medusa/workspaces-metadata
-	RecentsPath           string // ~/.medusa/recents.json
-	ConfigPath            string // ~/.medusa/config.json
-	ProfilesRoot          string // ~/.medusa/profiles
-	SharedProfileRoot     string // ~/.medusa/profiles/shared
-	GlobalPermissionsPath string // ~/.medusa/global_permissions.json
-	HooksDir              string // ~/.medusa/hooks
-	JournalRoot           string // ~/.medusa/journal
-	RetrosRoot            string // ~/.medusa/retros
-	MCPConfigPath         string // ~/.medusa/mcp/medusa.json
-	StatusLineScript      string // ~/.medusa/statusline.sh
+	Home              string // ~/.medusa
+	WorkspacesRoot    string // ~/.medusa/workspaces
+	RegistryPath      string // ~/.medusa/workspaces.json
+	MetadataRoot      string // ~/.medusa/workspaces-metadata
+	RecentsPath       string // ~/.medusa/recents.json
+	ConfigPath        string // ~/.medusa/config.json
+	ProfilesRoot      string // ~/.medusa/profiles
+	SharedProfileRoot string // ~/.medusa/profiles/shared — legacy; only read when healing old symlinks
+	HooksDir          string // ~/.medusa/hooks
+	JournalRoot       string // ~/.medusa/journal
+	RetrosRoot        string // ~/.medusa/retros
+	MCPConfigPath     string // ~/.medusa/mcp/medusa.json
+	StatusLineScript  string // ~/.medusa/statusline.sh
 }
 
 // MedusaHome returns the base medusa directory. It respects the MEDUSA_HOME
@@ -46,20 +45,19 @@ func DefaultPaths() (*Paths, error) {
 	profilesRoot := filepath.Join(medusaHome, "profiles")
 	workspacesRoot := filepath.Join(medusaHome, "workspaces")
 	return &Paths{
-		Home:                  medusaHome,
-		WorkspacesRoot:        workspacesRoot,
-		RegistryPath:          filepath.Join(medusaHome, "workspaces.json"),
-		MetadataRoot:          filepath.Join(medusaHome, "workspaces-metadata"),
-		RecentsPath:           filepath.Join(medusaHome, "recents.json"),
-		ConfigPath:            filepath.Join(medusaHome, "config.json"),
-		ProfilesRoot:          profilesRoot,
-		SharedProfileRoot:     filepath.Join(profilesRoot, "shared"),
-		GlobalPermissionsPath: filepath.Join(medusaHome, "global_permissions.json"),
-		HooksDir:              filepath.Join(medusaHome, "hooks"),
-		JournalRoot:           filepath.Join(medusaHome, "journal"),
-		RetrosRoot:            filepath.Join(medusaHome, "retros"),
-		MCPConfigPath:         filepath.Join(medusaHome, "mcp", "medusa.json"),
-		StatusLineScript:      filepath.Join(medusaHome, "statusline.sh"),
+		Home:              medusaHome,
+		WorkspacesRoot:    workspacesRoot,
+		RegistryPath:      filepath.Join(medusaHome, "workspaces.json"),
+		MetadataRoot:      filepath.Join(medusaHome, "workspaces-metadata"),
+		RecentsPath:       filepath.Join(medusaHome, "recents.json"),
+		ConfigPath:        filepath.Join(medusaHome, "config.json"),
+		ProfilesRoot:      profilesRoot,
+		SharedProfileRoot: filepath.Join(profilesRoot, "shared"),
+		HooksDir:          filepath.Join(medusaHome, "hooks"),
+		JournalRoot:       filepath.Join(medusaHome, "journal"),
+		RetrosRoot:        filepath.Join(medusaHome, "retros"),
+		MCPConfigPath:     filepath.Join(medusaHome, "mcp", "medusa.json"),
+		StatusLineScript:  filepath.Join(medusaHome, "statusline.sh"),
 	}, nil
 }
 
@@ -70,8 +68,6 @@ func (p *Paths) EnsureDirectories() error {
 		p.WorkspacesRoot,
 		p.MetadataRoot,
 		p.ProfilesRoot,
-		filepath.Join(p.SharedProfileRoot, "skills"),
-		filepath.Join(p.SharedProfileRoot, "plugins"),
 		p.HooksDir,
 	}
 

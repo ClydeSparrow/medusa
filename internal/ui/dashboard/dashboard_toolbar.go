@@ -16,13 +16,17 @@ type toolbarItem struct {
 }
 
 func (m *Model) toolbarItems() []toolbarItem {
-	return []toolbarItem{
+	items := []toolbarItem{
 		{kind: toolbarHelp, label: "?"},
 		{kind: toolbarMonitor, label: "M"},
 		{kind: toolbarMRMonitor, label: "MR"},
 		{kind: toolbarSettings, label: "S"},
 		{kind: toolbarSkillUsage, label: "U"},
 	}
+	if m.caffeinateShown {
+		items = append(items, toolbarItem{kind: toolbarCaffeinate, label: "C"})
+	}
+	return items
 }
 
 func (m *Model) toolbarCommand(kind toolbarButtonKind) tea.Cmd {
@@ -37,6 +41,8 @@ func (m *Model) toolbarCommand(kind toolbarButtonKind) tea.Cmd {
 		return func() tea.Msg { return messages.OpenSkillUsage{} }
 	case toolbarMRMonitor:
 		return func() tea.Msg { return messages.ToggleMRMonitor{} }
+	case toolbarCaffeinate:
+		return func() tea.Msg { return messages.ToggleCaffeinate{} }
 	default:
 		return nil
 	}
@@ -63,8 +69,10 @@ func (m *Model) renderToolbar() string {
 	activeStyle := lipgloss.NewStyle().
 		Foreground(common.ColorForeground).
 		Bold(true)
+	// Unfocused buttons wear the accent color so they read as actions; the
+	// keyboard-focused one stands out from them in bold foreground.
 	inactiveStyle := lipgloss.NewStyle().
-		Foreground(common.ColorMuted)
+		Foreground(common.ColorPrimary)
 
 	contentWidth := m.width - 3 // Account for border and padding
 
@@ -85,6 +93,11 @@ func (m *Model) renderToolbar() string {
 			style := inactiveStyle
 			if m.toolbarFocused && itemIndex == m.toolbarIndex {
 				style = activeStyle
+			}
+			// [C] keeps its colour while on, focused or not, so a Mac held
+			// awake is visible at a glance.
+			if item.kind == toolbarCaffeinate && m.caffeinated {
+				style = style.Foreground(common.ColorWarning)
 			}
 			rendered := style.Render(label)
 			width := lipgloss.Width(rendered)
@@ -148,10 +161,11 @@ func (m *Model) handleToolbarClick(screenX, screenY int) tea.Cmd {
 	// Calculate Y relative to toolbar start
 	localY := contentY - m.toolbarY
 
-	// Check toolbar button hits
+	// Check toolbar button hits. A click runs the button and leaves toolbar
+	// focus alone: that focus is a keyboard position, and taking it hides the
+	// open workspace's highlight until a row is clicked.
 	for i, hit := range m.toolbarHits {
 		if hit.region.Contains(contentX, localY) {
-			m.toolbarFocused = true
 			m.toolbarIndex = i
 			return m.toolbarCommand(hit.kind)
 		}

@@ -92,7 +92,7 @@ func (b *EnvBuilder) workspaceVars(ws *data.Workspace) []string {
 		fmt.Sprintf("ROOT_WORKSPACE_PATH=%s", ws.PrimaryRepo().Path),
 	}
 	if b.portAllocator != nil {
-		port, rangeEnd := b.portAllocator.PortRange(ws.Root())
+		port, rangeEnd := b.portAllocator.PortRange(PortKey(ws))
 		vars = append(vars,
 			fmt.Sprintf("WORKSPACE_PORT=%d", port),
 			fmt.Sprintf("WORKSPACE_PORT_RANGE=%d-%d", port, rangeEnd),
@@ -105,4 +105,13 @@ func setKV(m map[string]string, kv string) {
 	if k, v, ok := strings.Cut(kv, "="); ok {
 		m[k] = v
 	}
+}
+
+// PortKey is the key a workspace's port range is allocated, seeded and
+// released under. It is the workspace ID, not its root: workspaces that own no
+// worktree share the source repo as their root, and handing two of them the
+// same range means their run scripts fight over the same port. Every
+// PortAllocator caller must use this key, or one workspace gets two ranges.
+func PortKey(ws *data.Workspace) string {
+	return string(ws.ID())
 }

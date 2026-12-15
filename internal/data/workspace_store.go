@@ -64,6 +64,18 @@ func (s *WorkspaceStore) Load(id WorkspaceID) (*Workspace, error) {
 	}
 
 	ws.storeID = id
+	// The directory the metadata was found in IS the workspace's identity: it
+	// is what the registry entry points at and what every other store call
+	// addresses. A file written before StableID existed carries no id, and
+	// ID()'s fallback then recomputes the old repo-plus-root hash — which stops
+	// reproducing that directory the moment the root moves (the flat-layout
+	// migration moved plenty of them). The workspace then answers to an ID
+	// nothing on disk holds, so deleting it removed neither its store entry nor
+	// its registry entry and reported success anyway. Pinning the directory
+	// here settles the identity for the whole session, and Save writes it down.
+	if ws.StableID == "" {
+		ws.StableID = id
+	}
 	applyWorkspaceDefaults(&ws)
 
 	return &ws, nil
@@ -79,18 +91,37 @@ func (s *WorkspaceStore) Save(ws *Workspace) error {
 		return err
 	}
 
+	// Pin the identity of a workspace stored before StableID existed. The value
+	// does not change — ID() derived it from repo path plus root, the same as
+	// always — but writing it down freezes it, so nothing that later moves the
+	// root can move the ID out from under a running agent. It is reverted if
+	// the write fails, so the in-memory workspace never claims an identity that
+	// nothing on disk holds.
+	pinned := ws.StableID == ""
+	if pinned {
+		ws.StableID = id
+	}
+	unpin := func() {
+		if pinned {
+			ws.StableID = ""
+		}
+	}
+
 	data, err := json.MarshalIndent(ws, "", "  ")
 	if err != nil {
+		unpin()
 		return err
 	}
 
 	// Write to temp file first, then rename for atomic operation
 	tempPath := path + ".tmp"
 	if err := os.WriteFile(tempPath, data, 0644); err != nil {
+		unpin()
 		return err
 	}
 	if err := os.Rename(tempPath, path); err != nil {
 		_ = os.Remove(tempPath)
+		unpin()
 		return err
 	}
 	if ws.storeID != "" && ws.storeID != id {

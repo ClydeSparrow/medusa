@@ -109,7 +109,7 @@ func TestShouldStartCommandFromItsOwnPrefixKey(t *testing.T) {
 // picker, keeps a key that could never run it, or gives the user no hint why.
 func TestShouldDropOnlyTheKeyOfCommandBoundToBuiltInPrefixKey(t *testing.T) {
 	a, _ := newCommandTestApp(t,
-		config.UserCommand{Name: "lazygit", Command: "lazygit", Key: "g"},
+		config.UserCommand{Name: "lazygit", Command: "lazygit", Key: "`"},
 		config.UserCommand{Name: "tests", Command: "make test"},
 	)
 

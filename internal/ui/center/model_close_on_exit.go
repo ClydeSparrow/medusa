@@ -45,7 +45,6 @@ func (m *Model) updateCommandExitProbe(msg commandExitProbe) tea.Cmd {
 // it. TabStateChanged persists that workspace; TabClosed alone persists only
 // the one on screen.
 func (m *Model) closeExitedCommandTab(wsID string, tabID TabID) tea.Cmd {
-	wsID = m.resolveWSID(wsID)
 	for i, tab := range m.tabsByWorkspace[wsID] {
 		if tab == nil || tab.ID != tabID || tab.isClosed() {
 			continue

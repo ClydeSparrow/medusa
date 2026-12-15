@@ -222,9 +222,16 @@ func (a *App) handleToggleGroupCollapse(msg messages.ToggleGroupCollapse) tea.Cm
 }
 
 // handleDuplicateWorkspace dispatches ShowQuickDuplicateDialog seeded from the source workspace.
+//
+// A multi-repo source is refused: duplicating it would create a second
+// multi-repo workspace, which is the one thing the New Workspace flow no longer
+// offers. The existing one keeps working; it just cannot be cloned.
 func (a *App) handleDuplicateWorkspace(msg messages.DuplicateWorkspace) tea.Cmd {
 	if msg.Workspace == nil {
 		return nil
+	}
+	if msg.Workspace.IsMultiRepo() {
+		return a.toast.ShowError("Multi-repo workspaces cannot be duplicated")
 	}
 	ws := msg.Workspace
 	return func() tea.Msg {
@@ -257,17 +264,9 @@ func (a *App) handleSetWorkspaceGroup(msg messages.SetWorkspaceGroup) tea.Cmd {
 		return nil
 	}
 	oldGroup := msg.Workspace.Group
-	oldOrder := msg.Workspace.Order
 	msg.Workspace.Group = msg.Label
-	if msg.Label != oldGroup {
-		// The manual position belonged to the old section; clearing it drops the
-		// workspace at the bottom of its new one instead of colliding with a
-		// member that already holds that position.
-		msg.Workspace.Order = 0
-	}
 	if err := a.workspaces.Save(msg.Workspace); err != nil {
 		msg.Workspace.Group = oldGroup // revert in-memory on save failure
-		msg.Workspace.Order = oldOrder
 		logging.Error("Failed to save workspace group: %v", err)
 		return a.toast.ShowError("Failed to save group")
 	}
@@ -297,6 +296,27 @@ func (a *App) handleSetWorkspaceGroup(msg messages.SetWorkspaceGroup) tea.Cmd {
 
 	if a.dashboard != nil {
 		a.dashboard.SetWorkspaces(a.allWorkspaces)
+	}
+	return nil
+}
+
+// expandGroup clears the collapsed state for label so a group that is about to
+// gain a workspace is open when the user looks at it. rebuildRows drops the
+// members of a collapsed group entirely, so a workspace created into one — and
+// its creation placeholder — would otherwise appear nowhere. No-op when the
+// group is already expanded: creation happens often and the config file is
+// rewritten in full on each save.
+func (a *App) expandGroup(label string) tea.Cmd {
+	if a.config == nil || !a.config.UI.CollapsedGroups[label] {
+		return nil
+	}
+	delete(a.config.UI.CollapsedGroups, label)
+	if a.dashboard != nil {
+		a.dashboard.SetCollapsedGroups(a.config.UI.CollapsedGroups)
+		a.dashboard.SetWorkspaces(a.allWorkspaces)
+	}
+	if err := a.config.SaveUISettings(); err != nil {
+		return a.toast.ShowWarning("Failed to save collapse state")
 	}
 	return nil
 }

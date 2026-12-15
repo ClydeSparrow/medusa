@@ -12,7 +12,6 @@ import (
 	"github.com/Skowt/medusa/internal/messages"
 	appPty "github.com/Skowt/medusa/internal/pty"
 	"github.com/Skowt/medusa/internal/tmux"
-	"github.com/Skowt/medusa/internal/vterm"
 )
 
 func nextAssistantName(assistant string, tabs []*Tab) string {
@@ -37,7 +36,7 @@ func nextAssistantName(assistant string, tabs []*Tab) string {
 		return assistant
 	}
 
-	for i := 1; ; i++ {
+	for i := 2; ; i++ {
 		candidate := fmt.Sprintf("%s %d", assistant, i)
 		if _, ok := used[candidate]; !ok {
 			return candidate
@@ -46,36 +45,42 @@ func nextAssistantName(assistant string, tabs []*Tab) string {
 }
 
 type ptyTabCreateResult struct {
-	Workspace                *data.Workspace
-	Assistant                string
-	DisplayName              string
-	Agent                    *appPty.Agent
-	TabID                    TabID
-	Activate                 bool
-	Rows                     int
-	Cols                     int
-	ScrollbackCapture        []byte
-	ClaudeSessionID          string
-	Isolated                 bool
-	AllowUnsandboxedCommands bool
-	PermissionMode           string
-	Fullscreen               bool
-	Chrome                   bool
-	ScriptFullCmd            string // Only set for script tabs; enables in-place Restart.
-	UserCommand              bool
-	CloseOnExit              bool
+	Workspace       *data.Workspace
+	Assistant       string
+	DisplayName     string
+	Agent           *appPty.Agent
+	TabID           TabID
+	Activate        bool
+	Rows            int
+	Cols            int
+	ClaudeSessionID string
+	Options         agentTabOptions
+	ScriptFullCmd   string // Only set for script tabs; enables in-place Restart.
+	UserCommand     bool
+	CloseOnExit     bool
 }
 
 type ptyTabReattachResult struct {
-	WorkspaceID       string
-	TabID             TabID
-	Agent             *appPty.Agent
-	Rows              int
-	Cols              int
-	ScrollbackCapture []byte
-	ClaudeSessionID   string
-	Fullscreen        bool
-	Chrome            bool
+	WorkspaceID     string
+	TabID           TabID
+	Agent           *appPty.Agent
+	Rows            int
+	Cols            int
+	ClaudeSessionID string
+	Fullscreen      bool
+	Chrome          bool
+}
+
+// isFullscreenAssistant reports whether an assistant launches in alternate-screen /
+// fullscreen TUI mode and owns its own scrollback and mouse input. All three
+// AI assistants (Claude, Codex, Gemini/agy) run permanently in fullscreen mode;
+// script and viewer tabs remain inline and use Medusa's tmux-backed scrollback.
+func isFullscreenAssistant(assistant string) bool {
+	switch appPty.AgentType(assistant) {
+	case appPty.AgentClaude, appPty.AgentCodex, appPty.AgentGemini:
+		return true
+	}
+	return false
 }
 
 type ptyTabReattachFailed struct {
@@ -93,12 +98,14 @@ func truncateDisplayName(name string) string {
 	return name
 }
 
-// createAgentTab creates a new agent tab with per-tab settings.
+// createAgentTab creates a new agent tab with per-tab settings, keeping only
+// the ones the chosen assistant understands.
 func (m *Model) createAgentTab(msg messages.LaunchAgent) tea.Cmd {
-	return m.createAgentTabWithSession(msg.Workspace, launchSpec(msg))
+	opts := launchTabOptions(msg).forAssistant(msg.Assistant)
+	return m.createAgentTabWithSession(msg.Assistant, msg.Workspace, "", "", true, "", opts)
 }
 
-func (m *Model) createAgentTabWithSession(ws *data.Workspace, spec agentTabSpec) tea.Cmd {
+func (m *Model) createAgentTabWithSession(assistant string, ws *data.Workspace, sessionName string, displayName string, activate bool, claudeSessionID string, opts agentTabOptions) tea.Cmd {
 	if ws == nil {
 		return func() tea.Msg {
 			return messages.Error{Err: fmt.Errorf("no workspace selected"), Context: "creating agent"}
@@ -110,16 +117,21 @@ func (m *Model) createAgentTabWithSession(ws *data.Workspace, spec agentTabSpec)
 	termWidth := tm.Width
 	termHeight := tm.Height
 	tabID := generateTabID()
-	assistant := spec.assistant
 
 	return func() tea.Msg {
 		logging.Info("Creating agent tab: assistant=%s workspace=%s", assistant, ws.Name)
 
-		sessionName := spec.sessionName
 		if sessionName == "" {
 			sessionName, _ = tmux.NextUniqueSessionName(ws.Name, tmux.DefaultOptions())
 		}
-		agentOpts, claudeSessionID := spec.agentOptions()
+
+		var agentOpts appPty.AgentOptions
+		agentOpts, claudeSessionID = opts.withSession(assistant, claudeSessionID)
+		removePrompt, err := attachFirstPrompt(&agentOpts, opts.FirstPrompt)
+		if err != nil {
+			logging.Error("Failed to write first prompt: %v", err)
+			return messages.Error{Err: err, Context: "creating agent"}
+		}
 
 		tags := tmux.SessionTags{
 			WorkspaceID: string(ws.ID()),
@@ -130,32 +142,24 @@ func (m *Model) createAgentTabWithSession(ws *data.Workspace, spec agentTabSpec)
 		}
 		agent, err := m.agentManager.CreateAgentWithTags(ws, appPty.AgentType(assistant), sessionName, uint16(termHeight), uint16(termWidth), tags, agentOpts)
 		if err != nil {
+			removePrompt()
 			logging.Error("Failed to create agent: %v", err)
 			return messages.Error{Err: err, Context: "creating agent"}
 		}
 
 		logging.Info("Agent created, Terminal=%v", agent.Terminal != nil)
 
-		// Best-effort capture of existing scrollback from the tmux pane.
-		// For newly created sessions this returns empty content (harmless no-op).
-		scrollback, _ := tmux.CapturePane(agent.Session, m.getTmuxOptions())
-
 		return ptyTabCreateResult{
-			Workspace:                ws,
-			Assistant:                assistant,
-			Agent:                    agent,
-			TabID:                    tabID,
-			DisplayName:              spec.displayName,
-			Activate:                 spec.activate,
-			Rows:                     termHeight,
-			Cols:                     termWidth,
-			ScrollbackCapture:        scrollback,
-			ClaudeSessionID:          claudeSessionID,
-			Isolated:                 spec.isolated,
-			AllowUnsandboxedCommands: spec.allowUnsandboxed,
-			PermissionMode:           spec.permissionMode,
-			Fullscreen:               spec.fullscreen,
-			Chrome:                   spec.chrome,
+			Workspace:       ws,
+			Assistant:       assistant,
+			Agent:           agent,
+			TabID:           tabID,
+			DisplayName:     displayName,
+			Activate:        activate,
+			Rows:            termHeight,
+			Cols:            termWidth,
+			ClaudeSessionID: claudeSessionID,
+			Options:         opts,
 		}
 	}
 }
@@ -165,6 +169,16 @@ func (m *Model) handlePtyTabCreated(msg ptyTabCreateResult) tea.Cmd {
 		return func() tea.Msg {
 			return messages.Error{Err: fmt.Errorf("missing workspace or agent"), Context: "creating terminal tab"}
 		}
+	}
+	// A create that was in flight when the workspace started closing lands
+	// here afterwards. Close its tmux client instead of keeping it as a tab.
+	if m.closingWorkspaces[string(msg.Workspace.ID())] {
+		if m.agentManager != nil {
+			_ = m.agentManager.CloseAgent(msg.Agent)
+		} else if msg.Agent.Terminal != nil {
+			_ = msg.Agent.Terminal.Close()
+		}
+		return nil
 	}
 
 	// msg.Rows/Cols were captured when this (async) create was initiated and
@@ -183,14 +197,12 @@ func (m *Model) handlePtyTabCreated(msg ptyTabCreateResult) tea.Cmd {
 		displayName = "Terminal"
 	}
 
-	// Create virtual terminal emulator with scrollback
-	term := vterm.New(cols, rows)
-	// The tmux client this vterm reads from enters the alt screen at attach
-	// whatever the agent does, so scrollback must not be gated on AltScreen.
-	// Frame-painting agents are excluded by AppFullscreen/mouse reporting.
-	term.AllowAltScreenScrollback = true
-	term.AppFullscreen = msg.Fullscreen
-	term.PrependScrollback(msg.ScrollbackCapture)
+	// Create virtual terminal emulator. Scrollback is owned by tmux and pulled
+	// on demand when scrolling up (syncScrollbackFromTmux), so AllowAltScreenScrollback
+	// stays false and tmux attach's alt-screen repaints never pollute vterm.Scrollback.
+	term := newThemedVTerm(cols, rows)
+	fullscreen := isFullscreenAssistant(msg.Assistant)
+	term.AppFullscreen = fullscreen
 
 	// Create tab with unique ID (pre-generated if provided)
 	tabID := msg.TabID
@@ -204,15 +216,20 @@ func (m *Model) handlePtyTabCreated(msg ptyTabCreateResult) tea.Cmd {
 		Workspace:                msg.Workspace,
 		Agent:                    msg.Agent,
 		SessionName:              msg.Agent.Session,
+		LaunchSessionName:        msg.Options.LaunchSessionName,
 		ClaudeSessionID:          msg.ClaudeSessionID,
 		Terminal:                 term,
 		Running:                  true, // Agent/viewer starts running
 		monitorDirty:             true,
-		Isolated:                 msg.Isolated,
-		AllowUnsandboxedCommands: msg.AllowUnsandboxedCommands,
-		PermissionMode:           msg.PermissionMode,
-		Fullscreen:               msg.Fullscreen,
-		Chrome:                   msg.Chrome,
+		Isolated:                 msg.Options.Isolated,
+		AllowUnsandboxedCommands: msg.Options.AllowUnsandboxedCommands,
+		PermissionMode:           msg.Options.PermissionMode,
+		Fullscreen:               fullscreen,
+		FrameRendering:           fullscreen,
+		CodexSandbox:             msg.Options.CodexSandbox,
+		CodexAuto:                msg.Options.CodexAuto,
+		GeminiMode:               msg.Options.GeminiMode,
+		Chrome:                   msg.Options.Chrome,
 		ScriptFullCmd:            msg.ScriptFullCmd,
 		UserCommand:              msg.UserCommand,
 		CloseOnExit:              msg.CloseOnExit,
@@ -329,7 +346,7 @@ func (m *Model) closeTabIn(wsID string, index int) tea.Cmd {
 	tab.cachedSnap = nil
 	tab.Workspace = nil
 	tab.Running = false
-	tab.pendingOutput = nil
+	tab.output.Reset()
 	tab.mu.Unlock()
 	tab.markClosed()
 

@@ -7,16 +7,23 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Skowt/medusa/internal/data"
+	"github.com/Skowt/medusa/internal/logging"
 	"github.com/Skowt/medusa/internal/messages"
 	"github.com/Skowt/medusa/internal/tmux"
 )
 
 func (a *App) handleWorkspacesLoaded(msg messages.WorkspacesLoaded) []tea.Cmd {
+	// An unreadable registry says nothing about which workspaces exist. Keep
+	// what is on screen: read as an empty list, it would close every tab.
+	if msg.Err != nil {
+		return nil
+	}
+	cmds := a.dropVanishedWorkspaces(msg.Workspaces)
 	a.allWorkspaces = msg.Workspaces
 	a.dashboard.SetWorkspaces(a.allWorkspaces)
 	// Restore hook states from workspace JSON so indicators (e.g. '!') survive restarts.
 	a.restoreHookStatesFromWorkspaces()
-	var cmds []tea.Cmd
+	cmds = append(cmds, a.clearExternalClosing(msg.Workspaces)...)
 	if syncCmd := a.syncActiveWorkspacesToDashboard(); syncCmd != nil {
 		cmds = append(cmds, syncCmd)
 	}
@@ -31,16 +38,11 @@ func (a *App) handleWorkspacesLoaded(msg messages.WorkspacesLoaded) []tea.Cmd {
 	}
 
 	// Determine which workspace will be auto-activated (to skip eager restore for it).
-	var autoActivateRoot string
+	var autoActivateID string
 	if a.pendingAutoLaunch != "" {
-		autoActivateRoot = a.pendingAutoLaunch
-	} else if a.showWelcome && a.activeWorkspace == nil && len(a.allWorkspaces) > 0 {
-		for _, ws := range a.allWorkspaces {
-			if !ws.IsOrphaned() && !ws.Archived() {
-				autoActivateRoot = ws.Root()
-				break
-			}
-		}
+		autoActivateID = a.pendingAutoLaunch
+	} else if !a.stayHome && a.showWelcome && a.activeWorkspace == nil && len(a.allWorkspaces) > 0 {
+		autoActivateID = a.startupWorkspaceID()
 	}
 
 	// Eagerly restore agent tabs for all workspaces on startup.
@@ -50,7 +52,7 @@ func (a *App) handleWorkspacesLoaded(msg messages.WorkspacesLoaded) []tea.Cmd {
 		if ws.IsOrphaned() || ws.Archived() {
 			continue
 		}
-		if autoActivateRoot != "" && ws.Root() == autoActivateRoot {
+		if autoActivateID != "" && string(ws.ID()) == autoActivateID {
 			continue
 		}
 		if workspaceHasLiveTabs(ws) {
@@ -60,22 +62,12 @@ func (a *App) handleWorkspacesLoaded(msg messages.WorkspacesLoaded) []tea.Cmd {
 		}
 	}
 
-	// Start watching workspace permissions if enabled
-	if a.config.UI.GlobalPermissions && a.permissionWatcher != nil {
-		for _, ws := range a.allWorkspaces {
-			if ws.IsOrphaned() {
-				continue
-			}
-			_ = a.permissionWatcher.Watch(ws.Root())
-		}
-	}
-
 	// Auto-activate a newly created workspace for auto-launch.
 	if a.pendingAutoLaunch != "" {
 		for _, ws := range a.allWorkspaces {
-			if ws.Root() == a.pendingAutoLaunch {
+			if string(ws.ID()) == a.pendingAutoLaunch {
 				a.pendingAutoLaunch = ""
-				a.pendingAgentLaunch = ws.Root()
+				a.pendingAgentLaunch = string(ws.ID())
 				w := ws
 				cmds = append(cmds, func() tea.Msg {
 					return messages.WorkspaceActivated{
@@ -85,10 +77,10 @@ func (a *App) handleWorkspacesLoaded(msg messages.WorkspacesLoaded) []tea.Cmd {
 				break
 			}
 		}
-	} else if autoActivateRoot != "" {
+	} else if autoActivateID != "" {
 		// Auto-activate the first eligible workspace on initial startup
 		for _, ws := range a.allWorkspaces {
-			if ws.Root() == autoActivateRoot {
+			if string(ws.ID()) == autoActivateID {
 				w := ws
 				cmds = append(cmds, func() tea.Msg {
 					return messages.WorkspaceActivated{
@@ -103,13 +95,53 @@ func (a *App) handleWorkspacesLoaded(msg messages.WorkspacesLoaded) []tea.Cmd {
 	return cmds
 }
 
+// startupWorkspaceID picks the workspace to open on a cold start: the one that
+// was active when medusa last exited, falling back to the first eligible
+// workspace in the list when that one is gone, archived, orphaned, or belongs
+// to another profile.
+func (a *App) startupWorkspaceID() string {
+	var first string
+	for _, ws := range a.allWorkspaces {
+		if ws.IsOrphaned() || ws.Archived() {
+			continue
+		}
+		if a.config != nil && a.config.UI.LastWorkspace != "" &&
+			string(ws.ID()) == a.config.UI.LastWorkspace {
+			return string(ws.ID())
+		}
+		if first == "" {
+			first = string(ws.ID())
+		}
+	}
+	return first
+}
+
+// rememberLastWorkspace persists ws as the workspace to reopen next time.
+// Writes only on a real change: activation happens every time the user moves
+// between workspaces, and the config file is rewritten in full on each save.
+func (a *App) rememberLastWorkspace(ws *data.Workspace) {
+	if ws == nil || a.config == nil {
+		return
+	}
+	wsID := string(ws.ID())
+	if a.config.UI.LastWorkspace == wsID {
+		return
+	}
+	a.config.UI.LastWorkspace = wsID
+	if err := a.config.SaveUISettings(); err != nil {
+		logging.Warn("Failed to save last workspace: %v", err)
+	}
+}
+
 // handleWorkspaceActivated processes the WorkspaceActivated message.
 func (a *App) handleWorkspaceActivated(msg messages.WorkspaceActivated) []tea.Cmd {
 	var cmds []tea.Cmd
 	alreadyActive := a.activeWorkspace != nil && msg.Workspace != nil &&
 		a.activeWorkspace.ID() == msg.Workspace.ID()
 	a.activeWorkspace = msg.Workspace
+	a.rememberLastWorkspace(msg.Workspace)
 	a.showWelcome = false
+	a.stayHome = false
 	a.centerBtnFocused = false
 	a.centerBtnIndex = 0
 	a.center.SetWorkspace(msg.Workspace)
@@ -149,15 +181,11 @@ func (a *App) handleWorkspaceActivated(msg messages.WorkspaceActivated) []tea.Cm
 
 	// Refresh git status and set up file watching (skip when sidebar is hidden
 	// or the workspace is archived — archived workspaces don't change on disk).
-	if msg.Workspace != nil && !a.layout.SidebarHidden() && !msg.Workspace.Archived() {
+	if msg.Workspace != nil && !a.layout.SidebarHidden() && !msg.Workspace.Archived() && !msg.Workspace.IsLobby() {
 		cmds = append(cmds, a.requestGitStatus(msg.Workspace.PrimaryWorktreeRoot()))
 		if a.fileWatcher != nil {
 			_ = a.fileWatcher.Watch(msg.Workspace.PrimaryWorktreeRoot())
 		}
-	}
-	// Watch workspace permissions if enabled
-	if msg.Workspace != nil && a.config.UI.GlobalPermissions && a.permissionWatcher != nil {
-		_ = a.permissionWatcher.Watch(msg.Workspace.Root())
 	}
 	// Ensure spinner starts if needed after sync
 	if startCmd := a.dashboard.StartSpinnerIfNeeded(); startCmd != nil {
@@ -166,10 +194,14 @@ func (a *App) handleWorkspaceActivated(msg messages.WorkspaceActivated) []tea.Cm
 
 	// Auto-start agent when activating a workspace with no tabs.
 	autoLaunch := false
-	if a.pendingAgentLaunch != "" && msg.Workspace != nil && msg.Workspace.Root() == a.pendingAgentLaunch {
+	if a.pendingAgentLaunch != "" && msg.Workspace != nil && string(msg.Workspace.ID()) == a.pendingAgentLaunch {
 		a.pendingAgentLaunch = ""
 		autoLaunch = true
-	} else if a.config.UI.AutoStartAgent && msg.Workspace != nil && !msg.Workspace.IsPrimaryCheckout() {
+	} else if a.config.UI.AutoStartAgent && msg.Workspace != nil {
+		autoLaunch = true
+	} else if msg.Workspace != nil && msg.Workspace.IsLobby() {
+		// A Lobby is only ever opened to talk to its agent, and it starts
+		// one the first time it is opened rather than with medusa.
 		autoLaunch = true
 	}
 	if autoLaunch {
@@ -180,24 +212,7 @@ func (a *App) handleWorkspaceActivated(msg messages.WorkspaceActivated) []tea.Cm
 		// activation, whether or not a tab launches.
 		firstPrompt := a.takeFirstPrompt(msg.Workspace.Name)
 		if !a.center.HasAgentTabsForWorkspace(wsID) && !workspaceHasLiveAgentTabs(msg.Workspace) {
-			ws := msg.Workspace
-			isolated := a.config.UI.LastIsolated
-			allowUnsandboxed := a.config.UI.LastAllowUnsandboxedCommands
-			permMode := defaultPermissionMode(a.config.UI.LastPermissionMode)
-			fullscreen := a.config.UI.LastFullscreen
-			chrome := a.config.UI.LastChrome
-			cmds = append(cmds, func() tea.Msg {
-				return messages.LaunchAgent{
-					Assistant:                "claude",
-					Workspace:                ws,
-					Isolated:                 isolated,
-					AllowUnsandboxedCommands: allowUnsandboxed,
-					PermissionMode:           permMode,
-					Fullscreen:               fullscreen,
-					Chrome:                   chrome,
-					FirstPrompt:              firstPrompt,
-				}
-			})
+			cmds = append(cmds, a.autoLaunchCmd(msg.Workspace, firstPrompt))
 		}
 	}
 
@@ -317,13 +332,10 @@ func (a *App) handleWorkspacePreviewed(msg messages.WorkspacePreviewed) []tea.Cm
 	if startCmd := a.syncActiveWorkspacesToDashboard(); startCmd != nil {
 		cmds = append(cmds, startCmd)
 	}
+	// The sidebar's status follows the workspace on every switch. Left behind,
+	// it would describe the previous one.
 	if msg.Workspace != nil && a.statusManager != nil {
-		if cached := a.statusManager.GetCached(msg.Workspace.PrimaryWorktreeRoot()); cached != nil {
-			a.sidebar.SetGitStatus(cached)
-		} else {
-			a.sidebar.SetGitStatus(nil)
-			a.dashboard.InvalidateStatus(msg.Workspace.PrimaryWorktreeRoot())
-		}
+		a.sidebar.SetGitStatus(a.statusManager.GetCached(msg.Workspace.PrimaryWorktreeRoot()))
 	} else {
 		a.sidebar.SetGitStatus(nil)
 	}

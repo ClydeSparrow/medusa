@@ -1,8 +1,6 @@
 package pty
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -13,7 +11,7 @@ import (
 // writeConversation helper lives in agent_resume_test.go.
 
 func TestBuildAgentCommandClaudeNewSession(t *testing.T) {
-	got := buildAgentCommand(AgentClaude, "claude", "medusa-ws-1", "/cfg/profile", "", AgentOptions{
+	got := buildAgentCommand(AgentClaude, "claude", "medusa-ws-1", "/cfg/profile", AgentOptions{
 		ClaudeSessionID: "sess-123",
 		PermissionMode:  "auto",
 	})
@@ -41,7 +39,7 @@ func TestBuildAgentCommandClaudeResumeAndIsolated(t *testing.T) {
 	cfg := t.TempDir()
 	// claudeSessionArgs only emits --resume when a conversation file exists.
 	writeConversation(t, cfg, "proj", "sess-9")
-	got := buildAgentCommand(AgentClaude, "claude", "s", cfg, "", AgentOptions{
+	got := buildAgentCommand(AgentClaude, "claude", "s", cfg, AgentOptions{
 		ClaudeSessionID:          "sess-9",
 		Resume:                   true,
 		Isolated:                 true,
@@ -59,10 +57,9 @@ func TestBuildAgentCommandClaudeResumeAndIsolated(t *testing.T) {
 }
 
 func TestBuildAgentCommandNonClaudeHasNoClaudeFlags(t *testing.T) {
-	got := buildAgentCommand(AgentType("viewer"), "run.sh", "s", "", "", AgentOptions{
+	got := buildAgentCommand(AgentType("viewer"), "run.sh", "s", "", AgentOptions{
 		ClaudeSessionID: "x",
 		PermissionMode:  "auto",
-		Fullscreen:      true,
 		Chrome:          true,
 	})
 	for _, unwanted := range []string{"--session-id", "--resume", "--permission-mode", "--enable-auto-mode", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_NO_FLICKER", "chrome"} {
@@ -72,70 +69,66 @@ func TestBuildAgentCommandNonClaudeHasNoClaudeFlags(t *testing.T) {
 	}
 }
 
-func TestBuildAgentCommandFullscreenEnvVar(t *testing.T) {
-	on := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", "", AgentOptions{ClaudeSessionID: "id", Fullscreen: true})
-	if !strings.Contains(on, "CLAUDE_CODE_NO_FLICKER=1") {
-		t.Errorf("fullscreen launch must set CLAUDE_CODE_NO_FLICKER=1: %s", on)
+func TestBuildAgentCommandClaudeAlwaysFullscreen(t *testing.T) {
+	fresh := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", AgentOptions{ClaudeSessionID: "id"})
+	if !strings.Contains(fresh, "CLAUDE_CODE_NO_FLICKER=1") {
+		t.Errorf("fresh Claude launch must set CLAUDE_CODE_NO_FLICKER=1: %s", fresh)
 	}
 	cfg := t.TempDir()
 	writeConversation(t, cfg, "proj", "id")
-	resume := buildAgentCommand(AgentClaude, "claude", "s", cfg, "", AgentOptions{ClaudeSessionID: "id", Resume: true, Fullscreen: true})
+	resume := buildAgentCommand(AgentClaude, "claude", "s", cfg, AgentOptions{ClaudeSessionID: "id", Resume: true})
 	if !strings.Contains(resume, "CLAUDE_CODE_NO_FLICKER=1") || !strings.Contains(resume, "--resume 'id'") {
 		t.Errorf("fullscreen must apply on resume too: %s", resume)
 	}
-	// A default-mode tab must say 0 rather than leave the var out: Claude's /tui
-	// command persists "tui" in the profile's settings.json, and that setting
-	// wins when the env var is absent — so an omitted var launches fullscreen
-	// for anyone whose profile has ever run /tui fullscreen.
-	off := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", "", AgentOptions{ClaudeSessionID: "id", Fullscreen: false})
-	if !strings.Contains(off, "CLAUDE_CODE_NO_FLICKER=0") {
-		t.Errorf("default-mode launch must set CLAUDE_CODE_NO_FLICKER=0 to override a persisted tui setting: %s", off)
+}
+
+// TestBuildAgentCommandTerminalEnv guards the env that undoes Claude Code's
+// tmux pessimism: without it Claude clamps every color to the 256-color cube
+// under $TMUX, and prints ~~literal tildes~~ unless the tmux server happened to
+// inherit LC_TERMINAL=iTerm2. It must be on every Claude launch, fresh or
+// resumed, and on nothing else.
+func TestBuildAgentCommandTerminalEnv(t *testing.T) {
+	cfg := t.TempDir()
+	writeConversation(t, cfg, "proj", "id")
+	for name, cmd := range map[string]string{
+		"fresh":   buildAgentCommand(AgentClaude, "claude", "s", "/cfg", AgentOptions{ClaudeSessionID: "id"}),
+		"resume":  buildAgentCommand(AgentClaude, "claude", "s", cfg, AgentOptions{ClaudeSessionID: "id", Resume: true}),
+		"default": buildAgentCommand(AgentClaude, "claude", "s", "", AgentOptions{}),
+	} {
+		for _, want := range []string{"CLAUDE_CODE_TMUX_TRUECOLOR=1", "CLAUDE_CODE_FORCE_STRIKETHROUGH=1"} {
+			if !strings.Contains(cmd, want) {
+				t.Errorf("%s claude launch must set %s: %s", name, want, cmd)
+			}
+		}
+	}
+	if other := buildAgentCommand(AgentType("viewer"), "run.sh", "s", "", AgentOptions{}); strings.Contains(other, "CLAUDE_CODE_TMUX_TRUECOLOR") {
+		t.Errorf("non-claude launch must not carry Claude's terminal env: %s", other)
 	}
 }
 
-// TestBuildAgentCommandMCPConfigPresentWhenFileExists verifies the journal
-// bridge is wired in additively: --mcp-config is appended, and
-// --strict-mcp-config never is, because it would drop every MCP server the
-// user configured for themselves.
-func TestBuildAgentCommandMCPConfigPresentWhenFileExists(t *testing.T) {
-	mcpConfig := filepath.Join(t.TempDir(), "medusa.json")
-	if err := os.WriteFile(mcpConfig, []byte(`{"mcpServers":{}}`), 0644); err != nil {
-		t.Fatal(err)
-	}
+// TestBuildAgentCommandMCPConfigIsAdditive verifies the journal bridge is
+// wired in additively: --mcp-config is appended, and --strict-mcp-config
+// never is, because it would drop every MCP server the user configured for
+// themselves. The file-exists gate is PrepareAgent's (agent_prepare_test.go).
+func TestBuildAgentCommandMCPConfigIsAdditive(t *testing.T) {
+	got := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", AgentOptions{ClaudeSessionID: "id", mcpConfig: "/m/medusa.json"})
 
-	got := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", mcpConfig, AgentOptions{ClaudeSessionID: "id"})
-
-	if !strings.Contains(got, "--mcp-config '"+mcpConfig+"'") {
-		t.Errorf("expected --mcp-config %s: %s", mcpConfig, got)
+	if !strings.Contains(got, "--mcp-config '/m/medusa.json'") {
+		t.Errorf("expected --mcp-config: %s", got)
 	}
 	if strings.Contains(got, "--strict-mcp-config") {
 		t.Errorf("--strict-mcp-config would drop the user's own MCP servers: %s", got)
 	}
 }
 
-// TestBuildAgentCommandMCPConfigAbsentWithoutFile verifies the flag is gated on
-// the file existing: medusa-mcp missing means config.WriteMCPConfig wrote
-// nothing, and pointing Claude at a nonexistent config fails its startup.
-func TestBuildAgentCommandMCPConfigAbsentWithoutFile(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "medusa.json")
-	for _, mcpConfig := range []string{"", missing} {
-		got := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", mcpConfig, AgentOptions{ClaudeSessionID: "id"})
-		if strings.Contains(got, "--mcp-config") {
-			t.Errorf("mcpConfig %q: must not pass --mcp-config: %s", mcpConfig, got)
-		}
-	}
-}
-
 // TestBuildAgentCommandMCPConfigSkippedForNonClaude verifies the flag is
 // Claude-only, matching every other agent flag in the command.
 func TestBuildAgentCommandMCPConfigSkippedForNonClaude(t *testing.T) {
-	mcpConfig := filepath.Join(t.TempDir(), "medusa.json")
-	if err := os.WriteFile(mcpConfig, []byte(`{"mcpServers":{}}`), 0644); err != nil {
-		t.Fatal(err)
-	}
-	got := buildAgentCommand(AgentType("viewer"), "run.sh", "s", "", mcpConfig, AgentOptions{})
-	if strings.Contains(got, "--mcp-config") {
-		t.Errorf("non-claude must not contain --mcp-config: %s", got)
+	for _, assistant := range []AgentType{"viewer", AgentCodex, AgentGemini} {
+		got := buildAgentCommand(assistant, "run.sh", "s", "", AgentOptions{mcpConfig: "/m/medusa.json"})
+		if strings.Contains(got, "--mcp-config") {
+			t.Errorf("%s must not contain --mcp-config: %s", assistant, got)
+		}
 	}
 }
 
@@ -155,7 +148,7 @@ func TestBuildAgentCommandChromeFlagAlwaysExplicit(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", "", AgentOptions{ClaudeSessionID: "id", Chrome: tc.chrome})
+			got := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", AgentOptions{ClaudeSessionID: "id", Chrome: tc.chrome})
 			if !strings.Contains(got, tc.expected) || strings.Contains(got, tc.rejected) {
 				t.Errorf("want %q and not %q: %s", tc.expected, tc.rejected, got)
 			}
@@ -166,7 +159,7 @@ func TestBuildAgentCommandChromeFlagAlwaysExplicit(t *testing.T) {
 func TestBuildAgentCommandChromeFlagOnResume(t *testing.T) {
 	cfg := t.TempDir()
 	writeConversation(t, cfg, "proj", "id")
-	got := buildAgentCommand(AgentClaude, "claude", "s", cfg, "", AgentOptions{ClaudeSessionID: "id", Resume: true, Chrome: true})
+	got := buildAgentCommand(AgentClaude, "claude", "s", cfg, AgentOptions{ClaudeSessionID: "id", Resume: true, Chrome: true})
 	if !strings.Contains(got, " --chrome") || !strings.Contains(got, "--resume 'id'") {
 		t.Errorf("chrome must apply on resume too: %s", got)
 	}
@@ -174,34 +167,23 @@ func TestBuildAgentCommandChromeFlagOnResume(t *testing.T) {
 
 func TestBuildAgentCommandChromeFlagAbsentForOtherAssistants(t *testing.T) {
 	for _, assistant := range []AgentType{"codex", "gemini"} {
-		got := buildAgentCommand(assistant, string(assistant), "s", "", "", AgentOptions{Chrome: true})
+		got := buildAgentCommand(assistant, string(assistant), "s", "", AgentOptions{Chrome: true})
 		if strings.Contains(got, "chrome") {
 			t.Errorf("%s must not get a chrome flag: %s", assistant, got)
 		}
 	}
 }
 
-// Breaks if a first launch stops submitting its prompt (or puts it where a
-// variadic flag can swallow it), or a resumed session runs it a second time.
-func TestShouldPassFirstPromptOnlyToFreshSession(t *testing.T) {
-	prompt := "/cargo-ai-utils:implement https://jira.example/browse/PE-1"
-	tests := []struct {
-		name           string
-		resume         bool
-		expectedOutput bool
-	}{
-		{name: "first launch", resume: false, expectedOutput: true},
-		{name: "resume after restart or restore", resume: true, expectedOutput: false},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", "", AgentOptions{
-				ClaudeSessionID: "sess-1", Resume: tc.resume, FirstPrompt: prompt,
-			})
-			hasPrompt := strings.HasSuffix(got, " -- '"+prompt+"'")
-			if hasPrompt != tc.expectedOutput || strings.Contains(got, "PE-1") != tc.expectedOutput {
-				t.Fatalf("prompt present=%v, want %v\ngot: %s", hasPrompt, tc.expectedOutput, got)
-			}
-		})
+// Breaks if the first prompt stops being the last argument once
+// --mcp-config is present: the flag is variadic, so a prompt before "--" or
+// before the flag would be swallowed as one more config path.
+func TestShouldKeepFirstPromptAfterMCPConfig(t *testing.T) {
+	got := buildAgentCommand(AgentClaude, "claude", "s", "/cfg", AgentOptions{
+		ClaudeSessionID: "sess-1", mcpConfig: "/m/medusa.json", InitialPromptFile: "/tmp/p",
+	})
+	mcpAt := strings.Index(got, "--mcp-config")
+	promptAt := strings.Index(got, ` -- "$(cat '/tmp/p'`)
+	if mcpAt < 0 || promptAt < mcpAt || !strings.HasSuffix(got, `rm -f '/tmp/p')"`) {
+		t.Fatalf("prompt must follow --mcp-config and end the command: %s", got)
 	}
 }

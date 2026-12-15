@@ -18,6 +18,9 @@ const (
 // infoCursorMax returns the maximum cursor position for the info tab.
 // Single-repo workspaces hide the "Edit Repos" row.
 func (m *Model) infoCursorMax() int {
+	if m.workspace != nil && m.workspace.IsLobby() {
+		return 0
+	}
 	if m.workspace != nil && !m.workspace.IsMultiRepo() {
 		return 2
 	}
@@ -40,27 +43,14 @@ func (m *Model) infoTabCursorUp() {
 
 // infoTabActivateSetting activates the currently selected setting.
 func (m *Model) infoTabActivateSetting() tea.Cmd {
-	if m.workspace == nil {
+	// A Lobby's info page has nothing to set: no note, status or profile.
+	if m.workspace == nil || m.workspace.IsLobby() {
 		return nil
 	}
 	ws := m.workspace
 	switch m.infoCursor {
 	case InfoCursorStatus:
-		var next data.WorkspaceStatus
-		switch ws.Status {
-		case data.StatusNone, data.StatusStarted:
-			next = data.StatusBlocked
-		case data.StatusBlocked:
-			next = data.StatusReview
-		case data.StatusReview:
-			next = data.StatusMerged
-		case data.StatusMerged:
-			next = data.StatusNone
-		case data.StatusArchived:
-			next = data.StatusNone
-		default:
-			next = data.StatusStarted
-		}
+		next := data.NextStatus(ws.Status)
 		return func() tea.Msg {
 			return messages.SetWorkspaceStatus{Workspace: ws, Status: next}
 		}

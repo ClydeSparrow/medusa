@@ -25,8 +25,10 @@ func (a *App) handleSidebarPTYMessages(msg tea.Msg) tea.Cmd {
 // handleGitStatusTick handles the GitStatusTick message.
 func (a *App) handleGitStatusTick() []tea.Cmd {
 	var cmds []tea.Cmd
-	// Refresh git status for the active workspace (sidebar uses it)
-	if a.activeWorkspace != nil && !a.layout.SidebarHidden() {
+	// Refresh git status for the active workspace. The sidebar is not the only
+	// consumer — the dashboard's per-workspace change indicators read the same
+	// status — so the request runs whether or not the sidebar is showing.
+	if a.activeWorkspace != nil {
 		cmds = append(cmds, a.requestGitStatusCached(a.activeWorkspace.PrimaryWorktreeRoot()))
 	}
 	// Round-robin refresh one non-active workspace per tick for dashboard git changes.
@@ -37,7 +39,7 @@ func (a *App) handleGitStatusTick() []tea.Cmd {
 			idx := (a.gitStatusRR + i) % n
 			ws := a.allWorkspaces[idx]
 			// Skip the active workspace (already handled above).
-			if a.activeWorkspace != nil && ws.Root() == a.activeWorkspace.Root() {
+			if a.activeWorkspace != nil && ws.ID() == a.activeWorkspace.ID() {
 				continue
 			}
 			a.gitStatusRR = (idx + 1) % n
@@ -57,10 +59,16 @@ func (a *App) handleGitStatusTick() []tea.Cmd {
 func (a *App) handleFileWatcherEvent(msg messages.FileWatcherEvent) []tea.Cmd {
 	// Always re-listen for the next event
 	cmds := []tea.Cmd{a.startFileWatcher()}
-	if !a.layout.SidebarHidden() {
-		a.statusManager.Invalidate(msg.Root)
-		a.dashboard.InvalidateStatus(msg.Root)
-		cmds = append(cmds, a.requestGitStatus(msg.Root))
+	// The sidebar is not the only consumer of this status — the dashboard's
+	// per-workspace change indicators read it too — so the refresh runs whether
+	// or not the sidebar is showing.
+	a.statusManager.Invalidate(msg.Root)
+	cmds = append(cmds, a.requestGitStatus(msg.Root))
+	// An open review page tracks the same repository. This watcher only sees
+	// the .git directory, so it covers commits and staging; plain working-tree
+	// edits still reach the page through the review service's own tick.
+	if a.gitReview != nil {
+		a.gitReview.NotifyRootChanged(msg.Root)
 	}
 	return cmds
 }

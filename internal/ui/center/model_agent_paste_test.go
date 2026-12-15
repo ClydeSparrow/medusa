@@ -17,7 +17,7 @@ func TestShouldPasteWithoutAnyCarriageReturnOrEarlyPasteEnd(t *testing.T) {
 	if !found || !closed {
 		t.Fatalf("payload %q is not one bracketed paste", payload)
 	}
-	if strings.ContainsAny(body, "\r\x1b\x9b") {
+	if strings.ContainsAny(body, "\r\x1b\u009b") || strings.IndexByte(body, 0x9b) >= 0 {
 		t.Fatalf("paste body %q still holds CR or an escape", body)
 	}
 	if strings.ContainsRune(payload[strings.LastIndex(payload, bracketedPasteEnd):], '\r') {

@@ -152,36 +152,6 @@ func (a *App) routeOverlayInput(msg tea.Msg, cmds *[]tea.Cmd) bool {
 		}
 	}
 
-	// Handle permissions dialog if visible
-	if a.permissionsDialog != nil && a.permissionsDialog.Visible() {
-		newDialog, cmd := a.permissionsDialog.Update(msg)
-		a.permissionsDialog = newDialog
-		if cmd != nil {
-			*cmds = append(*cmds, cmd)
-		}
-		if _, ok := msg.(tea.KeyPressMsg); ok {
-			return true
-		}
-		if _, ok := msg.(tea.MouseClickMsg); ok {
-			return true
-		}
-	}
-
-	// Handle permissions editor if visible
-	if a.permissionsEditor != nil && a.permissionsEditor.Visible() {
-		newEditor, cmd := a.permissionsEditor.Update(msg)
-		a.permissionsEditor = newEditor
-		if cmd != nil {
-			*cmds = append(*cmds, cmd)
-		}
-		if _, ok := msg.(tea.KeyPressMsg); ok {
-			return true
-		}
-		if _, ok := msg.(tea.MouseClickMsg); ok {
-			return true
-		}
-	}
-
 	// Handle profile manager if visible
 	if a.profileManager != nil && a.profileManager.Visible() {
 		newManager, cmd := a.profileManager.Update(msg)
@@ -256,4 +226,37 @@ func (a *App) routeChecksOverlayInput(msg tea.Msg, cmds *[]tea.Cmd) bool {
 		return false
 	}
 	return true
+}
+
+// routeHelpOverlayInput gives the help overlay the input it owns while it is
+// showing: keys, the wheel, and left clicks (a click outside it closes it).
+// handled is false for anything else, which carries on through normal routing.
+func (a *App) routeHelpOverlayInput(msg tea.Msg) (tea.Cmd, bool) {
+	if !a.helpOverlay.Visible() {
+		return nil, false
+	}
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		var cmd tea.Cmd
+		a.helpOverlay, _, cmd = a.helpOverlay.Update(msg)
+		return cmd, true
+	case tea.MouseWheelMsg:
+		a.helpOverlay, _, _ = a.helpOverlay.Update(msg)
+		return nil, true
+	case tea.MouseClickMsg:
+		if msg.Button != tea.MouseLeft {
+			return nil, false
+		}
+		// First check if clicking on a link inside the dialog
+		var cmd tea.Cmd
+		a.helpOverlay, _, cmd = a.helpOverlay.Update(msg)
+		if cmd != nil {
+			return cmd, true
+		}
+		if !a.helpOverlay.ContainsClick(msg.X, msg.Y) {
+			a.helpOverlay.Hide()
+		}
+		return nil, true
+	}
+	return nil, false
 }

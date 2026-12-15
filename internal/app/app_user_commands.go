@@ -27,7 +27,7 @@ func reservedPrefixKeys(km KeyMap) map[string]bool {
 		km.Prefix, km.Quit, km.MoveLeft, km.MoveRight, km.MoveUp, km.MoveDown,
 		km.NextTab, km.PrevTab, km.CloseTab, km.RestartTab, km.CleanupTmux,
 		km.NewAgentTab, km.NewTerminalTab, km.RunScript, km.RunCommand,
-		km.Help, km.Monitor, km.GlobalPerms, km.Checks, km.MRMonitor,
+		km.Help, km.Monitor, km.Lobby, km.Checks, km.MRMonitor,
 	} {
 		for _, k := range binding.Keys() {
 			reserved[k] = true

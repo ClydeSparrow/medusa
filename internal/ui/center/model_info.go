@@ -1,13 +1,10 @@
 package center
 
 import (
-	"strings"
-
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Skowt/medusa/internal/data"
 	appPty "github.com/Skowt/medusa/internal/pty"
-	"github.com/Skowt/medusa/internal/tmux"
 )
 
 // Init initializes the center pane
@@ -37,6 +34,16 @@ func (m *Model) SetWorkspace(ws *data.Workspace) {
 	m.infoTabActive = false
 	m.tabScrollOffset = 0
 	m.lastRenderedActiveID = ""
+	// The workspace opens directly onto its remembered agent tab. That tab is
+	// visible immediately, so acknowledge any completion that happened while
+	// another workspace was selected just as an explicit tab selection would.
+	if ws != nil {
+		tabs := m.getTabs()
+		idx := m.getActiveTabIdx()
+		if idx >= 0 && idx < len(tabs) && tabs[idx] != nil {
+			tabs[idx].Unread = false
+		}
+	}
 	// Activating a workspace shows the info bar, which shrinks the terminal
 	// paint height. Reconcile tab sizes so a tab sized under the previous
 	// (info-bar-absent) state isn't painted — and clipped — at the new height.
@@ -113,56 +120,44 @@ func (m *Model) AgentManager() *appPty.AgentManager {
 	return m.agentManager
 }
 
-// MigrateWorkspaceTabs moves tab state from oldID to newID after a workspace rename.
-// It updates the workspace pointer, tmux session names, and adjusts the current workspace if needed.
-// oldName/newName are the workspace display names used to compute tmux session name prefixes.
-//
-// Running PTY readers are NOT restarted — they continue emitting messages with the old
-// workspace ID. The wsIDRedirects map ensures those messages are routed to the migrated
-// tabs. Restarting readers would race with the still-blocked inner read goroutine and
-// corrupt output.
-func (m *Model) MigrateWorkspaceTabs(oldID, newID string, ws *data.Workspace, oldName, newName string) {
-	oldPrefix := tmux.SessionName("medusa", oldName) + "-"
-	newPrefix := tmux.SessionName("medusa", newName) + "-"
-
-	if tabs, ok := m.tabsByWorkspace[oldID]; ok {
-		for _, tab := range tabs {
-			if tab != nil {
-				tab.Workspace = ws
-				// Mark tab as needing restart — the agent's shell still uses the old directory.
-				tab.WorkspaceRenamed = true
-				// Update tmux session name to match the renamed session.
-				if strings.HasPrefix(tab.SessionName, oldPrefix) {
-					tab.SessionName = newPrefix + strings.TrimPrefix(tab.SessionName, oldPrefix)
-				}
-				if tab.Agent != nil {
-					if strings.HasPrefix(tab.Agent.Session, oldPrefix) {
-						tab.Agent.Session = newPrefix + strings.TrimPrefix(tab.Agent.Session, oldPrefix)
-					}
-				}
+// RenameTabSessions rewrites the tmux session names recorded for a workspace's
+// tabs, given the old-to-new mapping the rename actually performed. Only
+// sessions tmux confirmed are passed in, so what the tab believes it is attached
+// to and what exists on the server stay the same thing.
+func (m *Model) RenameTabSessions(wsID string, renamed map[string]string) {
+	for _, tab := range m.tabsByWorkspace[wsID] {
+		if tab == nil {
+			continue
+		}
+		if newName, ok := renamed[tab.SessionName]; ok {
+			// The agent keeps the name it was launched with, so only the
+			// first rename records one: a second does not reach it either.
+			if tab.LaunchSessionName == "" {
+				tab.LaunchSessionName = tab.SessionName
+			}
+			tab.SessionName = newName
+		}
+		if tab.Agent != nil {
+			if newName, ok := renamed[tab.Agent.Session]; ok {
+				tab.Agent.Session = newName
 			}
 		}
-		m.tabsByWorkspace[newID] = tabs
-		delete(m.tabsByWorkspace, oldID)
 	}
-	if idx, ok := m.activeTabByWorkspace[oldID]; ok {
-		m.activeTabByWorkspace[newID] = idx
-		delete(m.activeTabByWorkspace, oldID)
-	}
-	if _, ok := m.restoredWorkspaces[oldID]; ok {
-		m.restoredWorkspaces[newID] = struct{}{}
-		delete(m.restoredWorkspaces, oldID)
-	}
-	// Redirect old workspace ID → new so PTY reader messages are routed correctly.
-	// Also update any existing redirects that pointed to oldID (handles chained renames).
-	for k, v := range m.wsIDRedirects {
-		if v == oldID {
-			m.wsIDRedirects[k] = newID
+	m.recordTabRestoreOrderFromTabs(wsID, m.tabsByWorkspace[wsID])
+}
+
+// RetireLaunchSessionName forgets the pre-rename name of the tab whose current
+// session is sessionName. Returns true if there was one to forget.
+func (m *Model) RetireLaunchSessionName(wsID, sessionName string) bool {
+	for _, tab := range m.tabsByWorkspace[wsID] {
+		if tab == nil || tab.SessionName != sessionName {
+			continue
 		}
+		if tab.LaunchSessionName == "" {
+			return false
+		}
+		tab.LaunchSessionName = ""
+		return true
 	}
-	m.wsIDRedirects[oldID] = newID
-	if m.workspace != nil && string(m.workspace.ID()) == oldID {
-		m.workspace = ws
-	}
-	m.noteTabsChanged()
+	return false
 }

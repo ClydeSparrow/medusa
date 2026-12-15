@@ -8,7 +8,6 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/Skowt/medusa/internal/data"
-	"github.com/Skowt/medusa/internal/git"
 	"github.com/Skowt/medusa/internal/hooks"
 	"github.com/Skowt/medusa/internal/ui/common"
 )
@@ -16,6 +15,15 @@ import (
 const (
 	nameIndent   = 3 // width of the leading " ● " prefix on line 1
 	footerIndent = 3 // left indent of the action footer; equals width of " └ "
+
+	// handleGutter is the space at the right edge of a workspace's name line kept
+	// clear for the hover drag handle: one column for the glyph and one to keep
+	// it off the end of a truncated name. It is reserved on every row, hovered or
+	// not, for two reasons: a row's height must not depend on where the pointer
+	// is (rowLineCount decides it from the cursor alone, and re-wrapping a name
+	// to make room would change it), and a name already filling the width would
+	// otherwise have nowhere to show the handle at all.
+	handleGutter = 2
 )
 
 // detailIndent returns the " └ " tree connector prefix used by every detail
@@ -49,10 +57,11 @@ var wsButtonDefs = []struct {
 // workspacePending reports whether the workspace is mid-create or mid-delete
 // (its row shows a spinner + status text instead of wrapping the name).
 func (m *Model) workspacePending(ws *data.Workspace) bool {
-	if m.deletingWorkspaces[ws.Root()] {
+	id := string(ws.ID())
+	if m.deletingWorkspaces[id] {
 		return true
 	}
-	_, creating := m.creatingWorkspaces[ws.Root()]
+	_, creating := m.creatingWorkspaces[id]
 	return creating
 }
 
@@ -61,7 +70,7 @@ func (m *Model) workspacePending(ws *data.Workspace) bool {
 // selected row wraps up to maxNameLines. Both the renderer and rowLineCount
 // call this so their line counts cannot drift.
 func (m *Model) nameChunks(ws *data.Workspace, selected bool, contentWidth int) []string {
-	width := contentWidth - nameIndent
+	width := contentWidth - nameIndent - handleGutter
 	if width < 1 {
 		width = 1
 	}
@@ -86,9 +95,11 @@ func footerButtonHits() []wsButtonHit {
 // renderFooterLine renders the action button row for a selected active row.
 // The footer only shows on the selected row, so it always uses the selected
 // tree connector and aligns its buttons under the metadata text above.
+// Buttons use the accent color, as [Review Changes] does, so they read as
+// clickable rather than as more of the muted metadata above them.
 func (m *Model) renderFooterLine() string {
 	bg := lipgloss.NewStyle().Background(common.ColorSelection)
-	btnStyle := lipgloss.NewStyle().Foreground(common.ColorMuted).Background(common.ColorSelection)
+	btnStyle := lipgloss.NewStyle().Foreground(common.ColorPrimary).Background(common.ColorSelection)
 	parts := []string{detailIndent(true)}
 	for i, b := range wsButtonDefs {
 		if i > 0 {
@@ -106,7 +117,7 @@ func (m *Model) renderWorkspaceNameLines(ws *data.Workspace, selected bool, cont
 
 	// Status text for creating/deleting
 	statusText := ""
-	if m.deletingWorkspaces[ws.Root()] {
+	if m.deletingWorkspaces[wsID] {
 		frame := common.SpinnerFrame(m.spinnerFrame)
 		pendingStyle := m.styles.StatusPending
 		spaceStyle := lipgloss.NewStyle()
@@ -115,7 +126,7 @@ func (m *Model) renderWorkspaceNameLines(ws *data.Workspace, selected bool, cont
 			spaceStyle = spaceStyle.Background(common.ColorSelection)
 		}
 		statusText = spaceStyle.Render(" ") + pendingStyle.Render(frame+" deleting")
-	} else if _, ok := m.creatingWorkspaces[ws.Root()]; ok {
+	} else if _, ok := m.creatingWorkspaces[wsID]; ok {
 		frame := common.SpinnerFrame(m.spinnerFrame)
 		pendingStyle := m.styles.StatusPending
 		spaceStyle := lipgloss.NewStyle()
@@ -147,18 +158,29 @@ func (m *Model) renderWorkspaceNameLines(ws *data.Workspace, selected bool, cont
 		case hooks.IsActiveEvent(hooks.EventType(hookState)):
 			indicator = common.SpinnerFrame(m.spinnerFrame)
 			indicatorFg = common.ColorSuccess
-		case hookState == "NotificationPermission" || hookState == "NotificationElicitation" || hookState == "PermissionRequest":
+		case hookState == "NotificationElicitation":
 			indicator = "!"
 			indicatorFg = common.ColorWarning
 		}
 	}
 
 	// Override for unread workspaces: make indicator and name orange
-	isCurrentWorkspace := ws.Root() == m.activeRoot
+	isCurrentWorkspace := wsID == m.activeID
 	hasUnread := m.unreadWorkspaces[wsID] && !isCurrentWorkspace
 
 	if hasUnread {
 		indicatorFg = common.ColorWarning
+	}
+
+	// The row being carried shows a grip in place of its status indicator. The
+	// marker is deliberately foreground-only: the name wraps to a different
+	// number of lines when a row is selected, and rowLineCount decides that from
+	// the cursor alone, so a drag must not touch anything that changes a row's
+	// height under the pointer.
+	dragSource := m.isDragSourceWorkspace(ws)
+	if dragSource {
+		indicator = dragHandle
+		indicatorFg = common.ColorSecondary
 	}
 
 	iconStyle := lipgloss.NewStyle().Foreground(indicatorFg)
@@ -174,6 +196,9 @@ func (m *Model) renderWorkspaceNameLines(ws *data.Workspace, selected bool, cont
 	}
 	if selected {
 		style = lipgloss.NewStyle().Bold(true).Foreground(common.ColorForeground).Background(common.ColorSelection)
+	}
+	if dragSource {
+		style = style.Bold(true).Foreground(common.ColorSecondary)
 	}
 
 	// Prefix is the leading space + rendered indicator (" <indicator> "), width 3.
@@ -194,7 +219,7 @@ func (m *Model) renderWorkspaceNameLines(ws *data.Workspace, selected bool, cont
 	return lines
 }
 
-// renderWorkspaceLine2: profile · git changes · created day
+// renderWorkspaceLine2: repo chip · profile · created day
 func (m *Model) renderWorkspaceLine2(ws *data.Workspace, selected bool, contentWidth int) string {
 	mutedStyle := lipgloss.NewStyle().Foreground(common.ColorMuted)
 	if selected {
@@ -216,21 +241,6 @@ func (m *Model) renderWorkspaceLine2(ws *data.Workspace, selected bool, contentW
 		profileName = ws.Profile
 	}
 	parts = append(parts, mutedStyle.Render(profileName))
-
-	// Git changes summary
-	root := ws.PrimaryWorktreeRoot()
-	if status, ok := m.statusCache[root]; ok && status != nil && !status.Clean {
-		gitSummary := formatGitSummary(status)
-		if gitSummary != "" {
-			gitStyle := lipgloss.NewStyle().Foreground(common.ColorMuted)
-			if selected {
-				gitStyle = gitStyle.Background(common.ColorSelection)
-			}
-			parts = append(parts, gitStyle.Render(gitSummary))
-		}
-	} else {
-		parts = append(parts, mutedStyle.Render("Clean"))
-	}
 
 	// Created day (e.g. "Mon")
 	if !ws.Created.IsZero() {
@@ -275,25 +285,4 @@ func (m *Model) renderRepoChip(ws *data.Workspace) string {
 		return ws.Repos[0].Name
 	}
 	return fmt.Sprintf("%d Repos", len(ws.Repos))
-}
-
-// formatGitSummary returns a short summary of git changes, e.g. "3M 2A 1?"
-func formatGitSummary(status *git.StatusResult) string {
-	if status == nil || status.Clean {
-		return ""
-	}
-	var parts []string
-	staged := len(status.Staged)
-	unstaged := len(status.Unstaged)
-	untracked := len(status.Untracked)
-	if staged > 0 {
-		parts = append(parts, fmt.Sprintf("%d+", staged))
-	}
-	if unstaged > 0 {
-		parts = append(parts, fmt.Sprintf("%dM", unstaged))
-	}
-	if untracked > 0 {
-		parts = append(parts, fmt.Sprintf("%d?", untracked))
-	}
-	return strings.Join(parts, " ")
 }

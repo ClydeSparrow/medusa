@@ -43,22 +43,6 @@ type ToggleGroupCollapse struct {
 	Label string
 }
 
-// MoveWorkspace shifts a workspace by Delta positions inside its own section.
-// Moves stop at the section edges — they never change the workspace's group.
-type MoveWorkspace struct {
-	Workspace *data.Workspace
-	Delta     int
-}
-
-// MoveGroup shifts a section by Delta positions. Order lists every section key
-// ("" = Ungrouped) as currently displayed, so groups the user never moved keep
-// the position they are shown in.
-type MoveGroup struct {
-	Label string
-	Order []string
-	Delta int
-}
-
 // ShowGroupJournal opens the journal overlay for a group. The Ungrouped
 // pseudo-group has no journal, so an empty Label is never sent.
 type ShowGroupJournal struct {
@@ -79,4 +63,38 @@ type ShowJournalPostDialog struct {
 // DuplicateWorkspace triggers quick-duplication of a specific workspace.
 type DuplicateWorkspace struct {
 	Workspace *data.Workspace
+}
+
+// ReorderWorkspaces sets the manual order of one group's members. OrderedIDs
+// lists every member of Group by workspace ID in its new order; any workspace
+// named there that currently belongs to another group is moved into Group as
+// part of the same commit, which is how a cross-group drag is expressed.
+//
+// Members are named by ID rather than root because workspaces that own no
+// worktree share the source repo as their root, so a root names all of them at
+// once.
+type ReorderWorkspaces struct {
+	Group      string
+	OrderedIDs []string
+}
+
+// CreateGroupForWorkspace moves one workspace into a brand-new group, pins that
+// group where it was created, and opens the rename dialog on it. Label is the
+// generated placeholder the group is created with, so there is something real to
+// show and persist before the user picks a name.
+//
+// This is one message rather than a batch of the three steps because the order
+// matters: the rename dialog has to open on a group that already has its member,
+// and batched commands arrive in no particular order.
+type CreateGroupForWorkspace struct {
+	WorkspaceID string
+	Label       string
+	Order       []string // section order that keeps the new group where it was dropped
+}
+
+// ReorderGroups sets the display order of the dashboard's group sections.
+// Labels holds every currently visible section key in its new order, with ""
+// standing for the Ungrouped section.
+type ReorderGroups struct {
+	Labels []string
 }

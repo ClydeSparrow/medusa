@@ -10,10 +10,10 @@ import (
 	"github.com/Skowt/medusa/internal/ui/common"
 )
 
-// TestCustomizeTabLaunchCarriesChromeAndSticks verifies the Chrome checkbox
-// reaches LaunchAgent and becomes the dialog's next default, in both
-// directions.
-func TestCustomizeTabLaunchCarriesChromeAndSticks(t *testing.T) {
+// TestShouldCarryChromeToClaudeLaunchAndRememberIt guards the Chrome checkbox
+// (checkbox 3 of the Claude fields) reaching LaunchAgent and becoming the next
+// dialog's default, in both directions.
+func TestShouldCarryChromeToClaudeLaunchAndRememberIt(t *testing.T) {
 	for _, chrome := range []bool{true, false} {
 		cfg := &config.Config{
 			Paths: &config.Paths{ConfigPath: filepath.Join(t.TempDir(), "config.json")},
@@ -24,8 +24,8 @@ func TestCustomizeTabLaunchCarriesChromeAndSticks(t *testing.T) {
 		cmd := app.handleDialogResult(common.DialogResult{
 			ID:             DialogCustomizeTab,
 			Confirmed:      true,
-			Checkbox3Value: true,
-			Checkbox4Value: chrome,
+			SelectValue:    assistantClaude,
+			Checkbox3Value: chrome,
 		})
 		if cmd == nil {
 			t.Fatal("expected a launch command")
@@ -34,8 +34,8 @@ func TestCustomizeTabLaunchCarriesChromeAndSticks(t *testing.T) {
 		if !ok {
 			t.Fatalf("expected LaunchAgent, got %T", cmd())
 		}
-		if launch.Chrome != chrome || !launch.Fullscreen {
-			t.Errorf("launch = %+v, want Chrome=%v Fullscreen=true", launch, chrome)
+		if launch.Chrome != chrome {
+			t.Errorf("launch.Chrome = %v, want %v", launch.Chrome, chrome)
 		}
 		if app.config.UI.LastChrome != chrome {
 			t.Errorf("LastChrome = %v, want %v", app.config.UI.LastChrome, chrome)

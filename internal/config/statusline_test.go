@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,4 +71,13 @@ func mustReadFile(t *testing.T, path string) []byte {
 		t.Fatalf("ReadFile %s: %v", path, err)
 	}
 	return data
+}
+
+func mustUnmarshalSettings(t *testing.T, data []byte) map[string]any {
+	t.Helper()
+	var settings map[string]any
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	return settings
 }

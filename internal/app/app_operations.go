@@ -2,11 +2,9 @@ package app
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -14,20 +12,44 @@ import (
 	"github.com/Skowt/medusa/internal/git"
 	"github.com/Skowt/medusa/internal/logging"
 	"github.com/Skowt/medusa/internal/messages"
+	"github.com/Skowt/medusa/internal/workspaceops"
 )
 
 // loadWorkspaces loads all workspaces from the store and applies profiles from the registry.
 func (a *App) loadWorkspaces() tea.Cmd {
+	plan := a.lobbyPlan()
 	return func() tea.Msg {
 		entries, err := a.registry.ListWorkspaces()
 		if err != nil {
 			logging.Warn("Failed to load registry: %v", err)
-			return messages.WorkspacesLoaded{Workspaces: nil}
+			return messages.WorkspacesLoaded{Err: err}
 		}
+
+		claimed := make(map[data.WorkspaceID]bool, len(entries)+len(plan.profiles))
+		for _, entry := range entries {
+			claimed[data.WorkspaceID(entry.ID)] = true
+		}
+		// A Lobby's saved state is in the store too, but no registry entry may
+		// ever be healed onto it.
+		for _, profile := range plan.profiles {
+			claimed[data.LobbyID(profile)] = true
+		}
+		healer := newRegistryHealer(a.workspaces, claimed)
 
 		var workspaces []*data.Workspace
 		for i, entry := range entries {
 			ws, err := a.workspaces.Load(data.WorkspaceID(entry.ID))
+			// A missing file is the one failure worth second-guessing: the
+			// metadata may have been rehomed under a different store ID rather
+			// than lost. Any other error means the file is there and unreadable,
+			// where adopting a different directory would be a guess, not a fix.
+			if os.IsNotExist(err) {
+				if healed, healedID := a.healStrandedEntry(healer, entry.Name, entry.ID); healed != nil {
+					entries[i].ID = string(healedID)
+					entry.ID = string(healedID)
+					ws, err = healed, nil
+				}
+			}
 			if err != nil {
 				logging.Warn("Failed to load workspace %s: %v", entry.Name, err)
 				continue
@@ -78,6 +100,10 @@ func (a *App) loadWorkspaces() tea.Cmd {
 			ws.Profile = entry.Profile
 			workspaces = append(workspaces, ws)
 		}
+
+		// Lobbies go last, after every registered workspace, so the fallback
+		// startup workspace is still the user's own first workspace.
+		workspaces = append(workspaces, loadLobbies(a.workspaces, plan)...)
 
 		// Phase A: detect metadata orphans (worktree directory missing on disk)
 		for _, ws := range workspaces {
@@ -135,224 +161,79 @@ func (a *App) loadWorkspaces() tea.Cmd {
 	}
 }
 
-// deleteOrphanWorkspace removes an orphaned workspace.
-// Metadata orphans: remove store + registry entries.
-// Directory orphans: remove the directory from disk.
-func (a *App) deleteOrphanWorkspace(ws *data.Workspace) tea.Cmd {
-	if ws == nil {
-		return func() tea.Msg {
-			return messages.OrphanWorkspaceDeleted{Workspace: ws}
-		}
-	}
+// createWorkspace creates a new workspace. With worktree false nothing is
+// created on disk at all: the workspace is a label over the source repo's own
+// checkout, so no branch is cut and no directory is made.
+func (a *App) createWorkspace(name string, repos []data.RepoRef, bases []string, profile, group string, copyIgnored, worktree bool) tea.Cmd {
 	return func() tea.Msg {
-		var err error
-		switch ws.Orphan {
-		case data.OrphanMetadata:
-			if storeErr := a.workspaces.Delete(ws.ID()); storeErr != nil {
-				err = fmt.Errorf("remove workspace store: %w", storeErr)
-			}
-			if regErr := a.registry.RemoveWorkspace(string(ws.ID())); regErr != nil && err == nil {
-				err = fmt.Errorf("remove registry entry: %w", regErr)
-			}
-		case data.OrphanDirectory:
-			if ws.OrphanPath != "" {
-				if rmErr := forceRemoveAll(ws.OrphanPath); rmErr != nil {
-					err = fmt.Errorf("remove %s: %w", ws.OrphanPath, rmErr)
-				}
-			}
-		}
-		return messages.OrphanWorkspaceDeleted{Workspace: ws, Err: err}
-	}
-}
-
-// forceRemoveAll removes path, first chmod'ing any directories under it to
-// 0o700 so os.RemoveAll can unlink their contents. Needed for Go module
-// cache trees (e.g. .gotools/pkg/mod/) which are created mode 0o555.
-func forceRemoveAll(path string) error {
-	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && d.IsDir() {
-			_ = os.Chmod(p, 0o700)
-		}
-		return nil
-	})
-	return os.RemoveAll(path)
-}
-
-// createWorkspace creates a new workspace (single or multi-repo).
-func (a *App) createWorkspace(name string, repos []data.RepoRef, bases []string, profile, group string, copyIgnored bool) tea.Cmd {
-	return func() (msg tea.Msg) {
-		var ws *data.Workspace
-		defer func() {
-			if r := recover(); r != nil {
-				logging.Error("panic in createWorkspace: %v", r)
-				msg = messages.WorkspaceCreateFailed{
-					Workspace: ws,
-					Err:       fmt.Errorf("create workspace panicked: %v", r),
-				}
-			}
-		}()
-
 		if len(repos) == 0 || name == "" {
 			return messages.WorkspaceCreateFailed{
 				Err: fmt.Errorf("missing repos or workspace name"),
 			}
 		}
 
-		// Validate workspace name doesn't already exist
+		// Validate workspace name doesn't already exist. The in-memory list
+		// also covers placeholders still being created, which the registry
+		// check inside workspaceops.Create cannot see.
 		if a.workspaceNameExists(name) {
 			return messages.WorkspaceCreateFailed{
 				Err: fmt.Errorf("workspace '%s' already exists", name),
 			}
 		}
 
-		// Validate branch doesn't exist in any repo
-		for _, repo := range repos {
-			if git.BranchExists(repo.Path, name) {
-				return messages.WorkspaceCreateFailed{
-					Err: fmt.Errorf("branch '%s' already exists in %s", name, repo.Name),
-				}
-			}
-		}
-
-		if len(repos) == 1 {
-			// Single-repo workspace — flat {ws_name}/ layout
-			repo := repos[0]
-			base := bases[0]
-			workspacePath := filepath.Join(
-				a.config.Paths.WorkspacesRoot,
-				name,
-			)
-
-			ws = data.NewWorkspace(name, name, base, repo.Path, workspacePath)
-
-			if err := git.CreateWorkspace(repo.Path, workspacePath, name, base); err != nil {
-				return messages.WorkspaceCreateFailed{Workspace: ws, Err: err}
-			}
-
-			// Wait for .git file to exist
-			waitForGitFile(workspacePath)
-		} else {
-			// Multi-repo workspace
-			specs := make([]git.RepoSpec, len(repos))
-			for i, repo := range repos {
-				wsPath := filepath.Join(
-					a.config.Paths.WorkspacesRoot,
-					name,
-					repo.Name,
-				)
-				specs[i] = git.RepoSpec{
-					RepoPath:      repo.Path,
-					RepoName:      repo.Name,
-					WorkspacePath: wsPath,
-					Branch:        name,
-					Base:          bases[i],
-				}
-			}
-
-			if err := git.CreateGroupWorkspace(specs); err != nil {
-				return messages.WorkspaceCreateFailed{Err: err}
-			}
-
-			// Wait for .git files
-			for _, spec := range specs {
-				waitForGitFile(spec.WorkspacePath)
-			}
-
-			worktrees := make([]data.WorktreeRef, len(specs))
-			for i, spec := range specs {
-				worktrees[i] = data.WorktreeRef{
-					Branch: spec.Branch,
-					Base:   spec.Base,
-					Root:   spec.WorkspacePath,
-				}
-			}
-			ws = data.NewMultiRepoWorkspace(name, repos, worktrees)
-		}
-
-		ws.CopyIgnored = copyIgnored
-
-		// Set profile on workspace (before save so it persists)
-		if profile != "" {
-			ws.Profile = profile
-		}
-
-		// Set group on workspace (before save so it persists)
-		if group != "" {
-			ws.Group = group
-		}
-
-		a.allocateWorkspacePort(ws)
-
-		// Save workspace
-		if err := a.workspaces.Save(ws); err != nil {
-			a.releaseWorkspacePort(ws.Root())
-			// Rollback
-			if len(repos) == 1 {
-				_ = git.RemoveWorkspace(repos[0].Path, ws.Worktrees[0].Root)
-				_ = git.DeleteBranch(repos[0].Path, name)
-				_ = os.RemoveAll(ws.Root())
-			} else {
-				specs := make([]git.RepoSpec, len(repos))
-				for i, repo := range repos {
-					specs[i] = git.RepoSpec{
-						RepoPath:      repo.Path,
-						WorkspacePath: ws.Worktrees[i].Root,
-						Branch:        name,
-					}
-				}
-				git.RemoveGroupWorkspace(specs)
-			}
+		ws, err := a.workspaceOps().Create(workspaceops.CreateRequest{
+			Name:        name,
+			Repos:       repos,
+			Bases:       bases,
+			Profile:     profile,
+			Group:       group,
+			CopyIgnored: copyIgnored && worktree,
+			Worktree:    worktree,
+		})
+		if err != nil {
 			return messages.WorkspaceCreateFailed{Workspace: ws, Err: err}
 		}
-
-		// Register in registry
-		if err := a.registry.AddWorkspace(ws.Name, string(ws.ID()), profile); err != nil {
-			logging.Warn("Failed to register workspace: %v", err)
-		}
-
-		// Add to recents
-		if err := a.recents.Add(repos); err != nil {
-			logging.Warn("Failed to update recents: %v", err)
-		}
+		a.assignNewWorkspacePort(ws)
 
 		// If gitignored files need copying, signal the overlay to advance first.
-		if copyIgnored {
+		if ws.CopyIgnored {
 			return messages.WorkspaceWorktreeDone{Workspace: ws, Repos: repos}
 		}
 		return messages.WorkspaceCreated{Workspace: ws}
 	}
 }
 
+// workspaceOps bundles the App's stores for the shared workspace operations.
+func (a *App) workspaceOps() workspaceops.Deps {
+	return workspaceops.Deps{
+		Config:   a.config,
+		Registry: a.registry,
+		Store:    a.workspaces,
+		Recents:  a.recents,
+	}
+}
+
 // copyIgnoredFilesCmd copies gitignored files from source repos into the workspace worktrees.
 func copyIgnoredFilesCmd(ws *data.Workspace, repos []data.RepoRef) tea.Cmd {
 	return func() tea.Msg {
-		if len(repos) == 1 {
-			copyIgnoredFiles(repos[0].Path, ws.PrimaryWorktreeRoot())
-		} else {
-			for i, repo := range repos {
-				if i < len(ws.Worktrees) {
-					copyIgnoredFiles(repo.Path, ws.Worktrees[i].Root)
-				}
-			}
-		}
+		workspaceops.CopyIgnored(ws, repos)
 		return messages.WorkspaceCreated{Workspace: ws}
 	}
 }
 
-// waitForGitFile waits for a .git file to appear (race condition from workspace creation).
-func waitForGitFile(workspacePath string) {
-	gitPath := filepath.Join(workspacePath, ".git")
-	for i := 0; i < 10; i++ {
-		if _, err := os.Stat(gitPath); err == nil {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
-// runSetupAsync runs setup scripts asynchronously and returns a WorkspaceSetupComplete message
+// runSetupAsync runs setup scripts asynchronously and returns a
+// WorkspaceSetupComplete message.
+//
+// A workspace over the repo's own checkout is skipped: setup-workspace commands
+// exist to make a *fresh* worktree usable — installing dependencies, copying env
+// files in — and the repo the user already works in is already set up. Running
+// them there would at best repeat work and at worst overwrite files they have.
+// The message is still emitted, since the run scripts hang off it.
 func (a *App) runSetupAsync(ws *data.Workspace) tea.Cmd {
 	return func() tea.Msg {
+		if ws != nil && !ws.UsesWorktree() {
+			return messages.WorkspaceSetupComplete{Workspace: ws}
+		}
 		if err := a.scripts.RunSetup(ws); err != nil {
 			logging.Error("Setup failed for workspace %s (profile %q): %v", ws.Name, ws.Profile, err)
 			return messages.WorkspaceSetupComplete{Workspace: ws, Err: err}
@@ -375,7 +256,7 @@ func (a *App) deleteWorkspace(ws *data.Workspace, silent ...bool) tea.Cmd {
 	}
 
 	// Clear UI components if deleting the active workspace
-	if a.activeWorkspace != nil && a.activeWorkspace.Root() == ws.Root() {
+	if a.activeWorkspace != nil && a.activeWorkspace.ID() == ws.ID() {
 		a.goHome()
 	}
 
@@ -385,36 +266,14 @@ func (a *App) deleteWorkspace(ws *data.Workspace, silent ...bool) tea.Cmd {
 	snap := data.SnapshotWorkspaceForSave(ws)
 
 	return func() tea.Msg {
-		var branchWarning string
-
 		// Before the worktrees go: archive/teardown scripts run inside them.
-		a.runWorkspaceTeardown(snap)
-
-		// Remove all worktrees (uniform layout: always iterate)
-		specs := make([]git.RepoSpec, len(ws.Repos))
-		for i, repo := range ws.Repos {
-			specs[i] = git.RepoSpec{
-				RepoPath:      repo.Path,
-				RepoName:      repo.Name,
-				WorkspacePath: ws.Worktrees[i].Root,
-				Branch:        ws.Worktrees[i].Branch,
-			}
+		// A checkout workspace never ran setup (runSetupAsync), so it gets no
+		// teardown either: the repo is the user's own.
+		if snap.UsesWorktree() {
+			a.runWorkspaceTeardown(snap)
 		}
-		_, branchErrs := git.RemoveGroupWorkspace(specs)
-		if len(branchErrs) > 0 {
-			msgs := make([]string, len(branchErrs))
-			for i, e := range branchErrs {
-				msgs[i] = e.Error()
-			}
-			branchWarning = "Failed to delete branches: " + joinStrings(msgs, "; ")
-		}
-		// Clean up the workspace root directory
-		_ = os.RemoveAll(ws.Root())
-
-		_ = a.workspaces.Delete(ws.ID())
-		_ = a.registry.RemoveWorkspace(string(ws.ID()))
-		a.releaseWorkspacePort(snap.Root())
-
+		branchWarning := a.workspaceOps().Delete(snap)
+		a.releaseWorkspacePort(snap)
 		return messages.WorkspaceDeleted{
 			Workspace:     ws,
 			BranchWarning: branchWarning,

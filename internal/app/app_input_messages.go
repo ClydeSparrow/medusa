@@ -124,10 +124,6 @@ func (a *App) handleSetWorkspaceProfile(msg messages.SetWorkspaceProfile) tea.Cm
 		if err := a.config.SaveUISettings(); err != nil {
 			logging.Warn("Failed to save last profile: %v", err)
 		}
-
-		if a.config.UI.SyncProfilePlugins {
-			_ = config.SyncProfileSharedDirs(a.config.Paths.ProfilesRoot, profile)
-		}
 	}
 
 	// Update profile in-place on current workspaces
@@ -147,34 +143,19 @@ func (a *App) handleSetWorkspaceProfile(msg messages.SetWorkspaceProfile) tea.Cm
 	// Resume a pending agent launch that was blocked on profile selection.
 	if a.pendingProfileLaunch != "" && profile != "" {
 		assistant := a.pendingProfileLaunch
-		root := a.pendingProfileLaunchRoot
+		id := a.pendingProfileLaunchID
 		a.pendingProfileLaunch = ""
-		a.pendingProfileLaunchRoot = ""
-		isolated := a.config.UI.LastIsolated
-		allowUnsandboxed := a.config.UI.LastAllowUnsandboxedCommands
-		permMode := defaultPermissionMode(a.config.UI.LastPermissionMode)
-		fullscreen := a.config.UI.LastFullscreen
-		chrome := a.config.UI.LastChrome
+		a.pendingProfileLaunchID = ""
 		for _, ws := range a.allWorkspaces {
-			if ws.Root() == root {
-				w := ws
-				cmds = append(cmds, func() tea.Msg {
-					return messages.LaunchAgent{
-						Assistant:                assistant,
-						Workspace:                w,
-						Isolated:                 isolated,
-						AllowUnsandboxedCommands: allowUnsandboxed,
-						PermissionMode:           permMode,
-						Fullscreen:               fullscreen,
-						Chrome:                   chrome,
-					}
-				})
+			if string(ws.ID()) == id {
+				launch := a.lastUsedLaunch(ws, assistant)
+				cmds = append(cmds, func() tea.Msg { return launch })
 				break
 			}
 		}
 	} else {
 		a.pendingProfileLaunch = ""
-		a.pendingProfileLaunchRoot = ""
+		a.pendingProfileLaunchID = ""
 	}
 
 	return a.safeBatch(cmds...)
@@ -188,9 +169,9 @@ func (a *App) profileHasActiveWorkspaces(profile string) bool {
 		return false
 	}
 
-	runningRoots := make(map[string]bool)
-	for _, root := range a.center.GetRunningWorkspaceRoots() {
-		runningRoots[root] = true
+	runningIDs := make(map[string]bool)
+	for _, id := range a.center.GetRunningWorkspaceIDs() {
+		runningIDs[id] = true
 	}
 
 	for _, ws := range a.allWorkspaces {
@@ -200,7 +181,7 @@ func (a *App) profileHasActiveWorkspaces(profile string) bool {
 		}
 		wsID := string(ws.ID())
 
-		if runningRoots[ws.Root()] {
+		if runningIDs[wsID] {
 			return true
 		}
 		if a.center.HasTabsForWorkspace(wsID) {
@@ -246,7 +227,7 @@ func (a *App) listProfiles() []string {
 // handleShowRenameProfileDialog shows the rename profile input dialog.
 func (a *App) handleCreateWorkspace(msg messages.CreateWorkspace) []tea.Cmd {
 	var cmds []tea.Cmd
-	if pending := pendingWorkspace(msg.Name, msg.Repos, nil, "", msg.Group, a.config.Paths.WorkspacesRoot); pending != nil {
+	if pending := pendingWorkspace(msg.Name, msg.Repos, nil, "", msg.Group, a.config.Paths.WorkspacesRoot, true); pending != nil {
 		if cmd := a.dashboard.SetWorkspaceCreating(pending, true); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
@@ -349,28 +330,34 @@ func (a *App) handleShowCommitDialog(msg messages.ShowCommitDialog) {
 	a.dialog.Show()
 }
 
-// handleActionBarCopyDir copies the workspace directory to clipboard.
-func (a *App) handleActionBarCopyDir(msg messages.ActionBarCopyDir) tea.Cmd {
-	root := msg.WorkspaceRoot
-	return func() tea.Msg {
-		if err := common.CopyToClipboard(root); err != nil {
-			return messages.Toast{Message: "Failed to copy to clipboard: " + err.Error(), Level: messages.ToastError}
-		}
-		return messages.Toast{Message: "Copied directory to clipboard", Level: messages.ToastSuccess}
-	}
-}
-
 // handleActionBarOpenIDE detects IDE installs off the UI thread, then opens the
 // picker (or toasts if none are found).
 func (a *App) handleActionBarOpenIDE(msg messages.ActionBarOpenIDE) tea.Cmd {
 	root := msg.WorkspaceRoot
+	// Read the preference here, on the UI thread: the command below runs on a
+	// goroutine, where touching a.config would race with a settings save.
+	remembered, skipPicker := a.config.UI.IDE, a.config.UI.IDEAlwaysOpen
 	return func() tea.Msg {
 		installs := ide.DetectInstalls()
 		if len(installs) == 0 {
 			return messages.Toast{Message: "No IDE detected (install VS Code, Cursor, or Zed)", Level: messages.ToastWarning}
 		}
+		if install, ok := rememberedIDE(installs, remembered, skipPicker); ok {
+			return openIDEMsg(install, root)
+		}
 		return common.IDEInstallsDetected{Installs: installs, Root: root}
 	}
+}
+
+// rememberedIDE reports the install the IDE button should open without asking.
+// "Don't ask again" skips the picker only while the remembered install is still
+// on disk: an IDE that has since been uninstalled falls back to asking, rather
+// than leaving the button doing nothing at all.
+func rememberedIDE(installs []ide.Install, remembered string, skipPicker bool) (ide.Install, bool) {
+	if !skipPicker {
+		return ide.Install{}, false
+	}
+	return ide.Find(installs, remembered)
 }
 
 // newSkillUsageService describes the skill-usage dashboard without starting it.
@@ -402,8 +389,12 @@ func (a *App) handleOpenSkillUsage() tea.Cmd {
 	}
 }
 
-// openInBrowser hands a URL to the platform's opener.
-func openInBrowser(url string) error {
+// openInBrowser hands a URL to the platform's opener. It is a variable so the
+// package's tests can replace it: they drive the real review and skill-usage
+// handlers, and must not open tabs on the machine running them.
+var openInBrowser = openURLInBrowser
+
+func openURLInBrowser(url string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":

@@ -24,9 +24,9 @@ type KeyMap struct {
 	RunCommand     key.Binding
 	Help           key.Binding
 	Monitor        key.Binding
-	GlobalPerms    key.Binding
 	Checks         key.Binding
 	MRMonitor      key.Binding
+	Lobby          key.Binding
 
 	// Dashboard
 	Enter        key.Binding
@@ -119,9 +119,9 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("m"),
 			key.WithHelp("m", "monitor"),
 		),
-		GlobalPerms: key.NewBinding(
-			key.WithKeys("g"),
-			key.WithHelp("g", "global permissions"),
+		Lobby: key.NewBinding(
+			key.WithKeys("`"),
+			key.WithHelp("`", "lobby"),
 		),
 		Checks: key.NewBinding(
 			key.WithKeys("C"),

@@ -42,26 +42,41 @@ type SelectionState struct {
 
 // Tab represents a single tab in the center pane
 type Tab struct {
-	ID              TabID // Unique identifier that survives slice reordering
-	Name            string
-	Assistant       string
-	Workspace       *data.Workspace
-	Agent           *appPty.Agent
-	SessionName     string
-	ClaudeSessionID string
-	Detached        bool
-	Terminal        *vterm.VTerm // Virtual terminal emulator with scrollback
-	DiffViewer      *diff.Model  // Native diff viewer (replaces PTY-based viewer)
-	mu              sync.Mutex   // Protects Terminal
-	closed          uint32
-	closing         uint32
-	Running         bool // Whether the agent is actively running
-	readerActive    bool // Guard to ensure only one PTY read loop per tab
-	// Buffer PTY output to avoid rendering partial screen updates.
-
-	pendingOutput     []byte
-	flushScheduled    bool
-	lastOutputAt      time.Time
+	ID          TabID // Unique identifier that survives slice reordering
+	Name        string
+	Assistant   string
+	Workspace   *data.Workspace
+	Agent       *appPty.Agent
+	SessionName string
+	// LaunchSessionName is the session name the agent was launched with, set
+	// when a rename moved SessionName away from it (see data.TabInfo).
+	LaunchSessionName string
+	ClaudeSessionID   string
+	Detached          bool
+	Terminal          *vterm.VTerm // Virtual terminal emulator with scrollback
+	DiffViewer        *diff.Model  // Native diff viewer (replaces PTY-based viewer)
+	mu                sync.Mutex   // Protects Terminal
+	closed            uint32
+	closing           uint32
+	Running           bool // Whether the agent is actively running
+	readerActive      bool // Guard to ensure only one PTY read loop per tab
+	// Buffer PTY output to avoid rendering partial screen updates. The reader
+	// appends here directly; see common.PTYBuffer for why the bytes never ride
+	// on a message.
+	output common.PTYBuffer
+	// outputInFlight counts chunks handed to the tab actor and not yet
+	// parsed. While it is non-zero, no chunk may be parsed anywhere else, or
+	// it would land ahead of the ones still queued.
+	outputInFlight atomic.Int32
+	flushScheduled bool
+	lastOutputAt   time.Time
+	HookState      string
+	Unread         bool
+	// focusSent is the focus state last reported to this tab's tmux client,
+	// valid only while focusTerm is still the tab's terminal (see
+	// model_agent_focus.go).
+	focusSent         bool
+	focusTerm         *appPty.Terminal
 	flushPendingSince time.Time
 	ptyRows           int
 	ptyCols           int
@@ -75,6 +90,7 @@ type Tab struct {
 	lastClickTime         time.Time // for double-click detection
 	lastClickX            int
 	lastClickLine         int
+	lastScrollbackSync    time.Time // rate-limits empty-pane tmux history captures
 
 	ptyTraceFile       *os.File
 	ptyTraceBytes      int
@@ -89,8 +105,15 @@ type Tab struct {
 	Isolated                 bool
 	AllowUnsandboxedCommands bool
 	PermissionMode           string
-	Fullscreen               bool // Claude fullscreen TUI mode: mouse is forwarded to Claude.
+	Fullscreen               bool // Fullscreen/alt-screen agent TUI: mouse is forwarded to the agent.
+	FrameRendering           bool // App repaints complete frames; it owns paging but not necessarily mouse input.
 	Chrome                   bool // Claude in Chrome integration (--chrome / --no-chrome).
+	// Codex per-tab policies, persisted so a restart relaunches the tab the
+	// way it was started. Empty for every other assistant.
+	CodexSandbox string
+	CodexAuto    bool
+	// GeminiMode is a Gemini tab's agy --mode, persisted for the same reason.
+	GeminiMode string
 
 	// Script tabs retain the full shell command (env-prefixed) so Restart
 	// can relaunch the same process in a fresh tmux session.
@@ -99,10 +122,6 @@ type Tab struct {
 	// the user's config, and whether its tab closes when the command exits.
 	UserCommand bool
 	CloseOnExit bool
-
-	// WorkspaceRenamed is set when the workspace is renamed while this tab is active.
-	// The agent's shell still references the old directory, so it may not work correctly.
-	WorkspaceRenamed bool
 
 	// Snapshot cache for VTermLayer - avoid recreating snapshot when terminal unchanged
 	cachedSnap       *compositor.VTermSnapshot
@@ -144,8 +163,18 @@ type Model struct {
 	// recreated asynchronously, so tabsByWorkspace alone can't guard against a
 	// second restore arriving before creation lands (e.g. WorkspacesLoaded
 	// racing WorkspaceActivated after an unarchive).
-	restoredWorkspaces   map[string]struct{}
-	wsIDRedirects        map[string]string // old workspace ID → new workspace ID (after rename)
+	restoredWorkspaces map[string]struct{}
+	// closingWorkspaces are being deleted from outside the TUI. They get no
+	// tabs: attaching runs new-session -A, which would recreate a session the
+	// delete is about to kill, or has just killed.
+	closingWorkspaces map[string]bool
+	// restoreOrder remembers, per workspace, the position each tab held when
+	// the workspace was last saved, keyed by tmux session name (or display
+	// name for a persisted tab that never got a session). Restoring is
+	// asynchronous — a tab lands when its agent finishes attaching, and Codex
+	// and Claude take different amounts of time — so without this the tab bar
+	// came back in completion order rather than creation order.
+	restoreOrder         map[string]map[string]int
 	focused              bool
 	canFocusRight        bool
 	monitorMode          bool
@@ -198,10 +227,17 @@ type Model struct {
 	styles     common.Styles
 	tabHits    []tabHit
 	tmuxConfig tmuxConfig
+	// capturePaneFn overrides tmux.CapturePane in tests.
+	capturePaneFn func(sessionName string) ([]byte, error)
 
 	// Action bar state
-	actionBarHits []actionBarButton
-	actionBarY    int // Y position of action bar within content
+	actionBarHits   []actionBarButton
+	actionBarY      int // Y position of action bar within content
+	copyFeedback    map[copyTarget]uint64
+	copySequence    uint64
+	clipboardWrite  func(string) error
+	copyHover       copyTarget
+	copyHoverActive bool
 }
 
 // tmuxConfig holds tmux-related configuration
@@ -237,15 +273,34 @@ const (
 	tabHitPrev
 	tabHitNext
 	tabHitNote
+	tabHitSessionID
 )
 
 // actionBarButtonKind identifies which action bar button was clicked
 type actionBarButtonKind int
 
 const (
-	actionBarCopyDir actionBarButtonKind = iota
+	actionBarCopyBranch actionBarButtonKind = iota
+	actionBarCopyDir
 	actionBarOpenIDE
+	actionBarReviewChanges
+	actionBarLobbyNewConversation
 )
+
+type copyTarget int
+
+const (
+	copyTargetBranch copyTarget = iota
+	copyTargetWorkdir
+	copyTargetSessionID
+	copyTargetInfoBranch
+	copyTargetInfoPath
+)
+
+type copyFeedbackExpired struct {
+	target     copyTarget
+	generation uint64
+}
 
 // actionBarButton stores hit region info for an action bar button
 type actionBarButton struct {
@@ -340,7 +395,7 @@ func New(cfg *config.Config) *Model {
 		tabsByWorkspace:      make(map[string][]*Tab),
 		activeTabByWorkspace: make(map[string]int),
 		restoredWorkspaces:   make(map[string]struct{}),
-		wsIDRedirects:        make(map[string]string),
+		restoreOrder:         make(map[string]map[string]int),
 		config:               cfg,
 		agentManager:         appPty.NewAgentManager(cfg),
 		styles:               common.DefaultStyles(),
@@ -377,9 +432,12 @@ func (m *Model) SetStyles(styles common.Styles) {
 	for _, tabs := range m.tabsByWorkspace {
 		for _, tab := range tabs {
 			if tab != nil {
+				tab.mu.Lock()
+				applyTerminalTheme(tab.Terminal)
 				if tab.DiffViewer != nil {
 					tab.DiffViewer.SetStyles(styles)
 				}
+				tab.mu.Unlock()
 			}
 		}
 	}

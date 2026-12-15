@@ -20,18 +20,18 @@ func (a *App) syncWorkspacePorts(workspaces []*data.Workspace) {
 	var seeds []process.PortSeed
 	for _, ws := range workspaces {
 		if ws.Orphan != data.OrphanDirectory && ws.Port > 0 {
-			seeds = append(seeds, process.PortSeed{Root: ws.Root(), Port: ws.Port})
+			seeds = append(seeds, process.PortSeed{Key: process.PortKey(ws), Port: ws.Port})
 		}
 	}
 	rejected := make(map[string]bool)
-	for _, root := range ports.Seed(seeds) {
-		rejected[root] = true
+	for _, key := range ports.Seed(seeds) {
+		rejected[key] = true
 	}
 	for _, ws := range workspaces {
-		if ws.IsOrphaned() || (ws.Port > 0 && !rejected[ws.Root()]) {
+		if ws.IsOrphaned() || (ws.Port > 0 && !rejected[process.PortKey(ws)]) {
 			continue
 		}
-		a.persistWorkspacePort(ws, ports.AllocatePort(ws.Root()))
+		a.persistWorkspacePort(ws, ports.AllocatePort(process.PortKey(ws)))
 	}
 }
 
@@ -45,21 +45,21 @@ func (a *App) persistWorkspacePort(ws *data.Workspace, port int) {
 	logging.Info("Assigned port %d to workspace %s (was %d)", port, ws.Name, previous)
 }
 
-// allocateWorkspacePort assigns a fresh workspace its port before its first
-// save, so the record carries it from the start.
-func (a *App) allocateWorkspacePort(ws *data.Workspace) {
+// assignNewWorkspacePort gives a freshly created workspace its port and saves
+// it, so the record carries the port before any script or agent reads it.
+func (a *App) assignNewWorkspacePort(ws *data.Workspace) {
 	if a.scripts == nil {
 		return
 	}
-	ws.Port = a.scripts.Ports().AllocatePort(ws.Root())
+	a.persistWorkspacePort(ws, a.scripts.Ports().AllocatePort(process.PortKey(ws)))
 }
 
-// releaseWorkspacePort frees root's port range once its workspace is gone.
-func (a *App) releaseWorkspacePort(root string) {
-	if a.scripts == nil || root == "" {
+// releaseWorkspacePort frees the workspace's port range once it is gone.
+func (a *App) releaseWorkspacePort(ws *data.Workspace) {
+	if a.scripts == nil || ws == nil {
 		return
 	}
-	a.scripts.Ports().ReleasePort(root)
+	a.scripts.Ports().ReleasePort(process.PortKey(ws))
 }
 
 // runWorkspaceTeardown runs the repos' archive scripts and the profile's

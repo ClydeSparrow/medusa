@@ -1,28 +1,23 @@
 package data
 
-import "sort"
+// legacySortKeyStride matches the drag-and-drop reorder stride
+// (sortKeyStride in internal/app), so a migrated position leaves room for a
+// later drop between two neighbors just as a dragged one does.
+const legacySortKeyStride = 10
 
-// SortByOrder puts one sidebar section's workspaces in display order: the
-// manual position the user gave them first, then the Created ordering for
-// anything never moved. Order is 1-based, so 0 sorts last — a workspace created
-// into an already-ordered group lands at the bottom, matching the
-// newest-at-bottom default. Ties break by name so output stays deterministic.
-//
-// The dashboard renders with this and the move handlers reindex with it, so
-// both see the same sequence; a second comparator would let a move land next to
-// the wrong neighbor.
-func SortByOrder(workspaces []*Workspace) {
-	sort.SliceStable(workspaces, func(i, j int) bool {
-		oi, oj := workspaces[i].Order, workspaces[j].Order
-		if oi != oj {
-			if oi == 0 || oj == 0 {
-				return oj == 0
-			}
-			return oi < oj
-		}
-		if workspaces[i].Created.Equal(workspaces[j].Created) {
-			return workspaces[i].Name < workspaces[j].Name
-		}
-		return workspaces[i].Created.Before(workspaces[j].Created)
-	})
+// legacyOrderField captures the `order` key written by the retired J/K manual
+// ordering (1-based position within the sidebar section; 0 = never moved).
+// It is read once on load and never written back: SortKey replaced it.
+type legacyOrderField struct {
+	LegacyOrder int `json:"order,omitempty"`
+}
+
+// migrateLegacyOrder carries a J/K position over to SortKey when the
+// workspace has never been placed by drag-and-drop, so a sidebar the user
+// arranged before the switch keeps its order. A stored SortKey always wins.
+func migrateLegacyOrder(sortKey, legacyOrder int) int {
+	if sortKey != 0 || legacyOrder <= 0 {
+		return sortKey
+	}
+	return legacyOrder * legacySortKeyStride
 }

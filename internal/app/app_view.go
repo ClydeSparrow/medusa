@@ -55,7 +55,7 @@ func (a *App) view() tea.View {
 	baseView := func() tea.View {
 		var view tea.View
 		view.AltScreen = true
-		view.MouseMode = tea.MouseModeCellMotion
+		view.MouseMode = a.mouseMode()
 		view.BackgroundColor = common.ColorBackground
 		view.ForegroundColor = common.ColorForeground
 		return view
@@ -102,7 +102,7 @@ func (a *App) viewLayerBased() tea.View {
 	// ReportEventTypes stays off — see the note above View.
 	view := tea.View{
 		AltScreen:       true,
-		MouseMode:       tea.MouseModeCellMotion,
+		MouseMode:       a.mouseMode(),
 		BackgroundColor: common.ColorBackground,
 		ForegroundColor: common.ColorForeground,
 	}

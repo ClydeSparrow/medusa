@@ -175,13 +175,133 @@ func TestBuildEventLineNotificationMessage(t *testing.T) {
 	}
 }
 
-// TestBuildEventLineSessionStart verifies the live session id and agent_type
-// discriminator are forwarded for SessionStart.
+// TestBuildEventLineSessionStart verifies the live session id, the agent_type
+// discriminator and the cwd are forwarded for SessionStart. The cwd is what
+// lets the app reject a nested claude that inherited MEDUSA_SESSION_NAME but
+// runs somewhere else, so dropping it silently reopens that hijack.
 func TestBuildEventLineSessionStart(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
-	stdin := []byte(`{"session_id":"sid-42","source":"clear"}`)
+	stdin := []byte(`{"session_id":"sid-42","source":"clear","cwd":"/repo/ws"}`)
 	m := decodeLine(t, BuildEventLine("SessionStart", "medusa-ws1-tab1", stdin, now))
 	if m["claude_session_id"] != "sid-42" {
 		t.Errorf("claude_session_id = %v", m["claude_session_id"])
+	}
+	if m["cwd"] != "/repo/ws" {
+		t.Errorf("cwd = %v, want /repo/ws", m["cwd"])
+	}
+}
+
+// The cwd rides only on SessionStart: it exists to qualify a session id, and
+// every other event would just carry the same string on every line.
+func TestBuildEventLineCwdOnlyOnSessionStart(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	stdin := []byte(`{"session_id":"sid-42","cwd":"/repo/ws"}`)
+	m := decodeLine(t, BuildEventLine("Stop", "medusa-ws1-tab1", stdin, now))
+	if _, ok := m["cwd"]; ok {
+		t.Errorf("Stop must not carry a cwd, got %v", m["cwd"])
+	}
+}
+
+// TestBuildEventLineStopIgnoresMonitorTasks verifies an artifact watch does not
+// count as outstanding work. Publishing an artifact auto-arms a live-update
+// subscription, which Claude Code reports as a background task of type
+// "monitor" with status "running" for as long as the session stays subscribed.
+// Counting it parked every Stop in SubagentWait, so the workspace's spinner ran
+// until the user killed the watch and the 3-minute reconciler cleared it.
+//
+// Payload shape captured from a real Stop hook, Claude Code 2.x.
+func TestBuildEventLineStopIgnoresMonitorTasks(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	stdin := []byte(`{
+		"hook_event_name": "Stop",
+		"background_tasks": [
+			{"id": "s6zu9vj9m", "type": "monitor", "status": "running",
+			 "description": "live updates for artifact https://claude.ai/code/artifact/abc (auto-armed on publish)"}
+		],
+		"session_crons": []
+	}`)
+	m := decodeLine(t, BuildEventLine("Stop", "medusa-ws1-tab1", stdin, now))
+	if got, ok := num(t, m, "outstanding"); !ok || got != 0 {
+		t.Errorf("outstanding = %d (present=%v), want 0 — a watch is not work", got, ok)
+	}
+}
+
+// TestBuildEventLineStopCountsWorkAlongsideAMonitor verifies the exclusion is
+// scoped to the monitor: real background work in the same payload still counts,
+// so a watch cannot mask a running subagent into a false "ready" ping.
+func TestBuildEventLineStopCountsWorkAlongsideAMonitor(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	stdin := []byte(`{
+		"hook_event_name": "Stop",
+		"background_tasks": [
+			{"id": "m1", "type": "monitor",  "status": "running"},
+			{"id": "a1", "type": "subagent", "status": "running"},
+			{"id": "b1", "type": "bash",     "status": "running"},
+			{"id": "a2", "type": "subagent", "status": "completed"}
+		]
+	}`)
+	m := decodeLine(t, BuildEventLine("Stop", "medusa-ws1-tab1", stdin, now))
+	if got, ok := num(t, m, "outstanding"); !ok || got != 2 {
+		t.Errorf("outstanding = %d (present=%v), want 2", got, ok)
+	}
+}
+
+// TestBuildEventLineStopCountsUnknownTaskTypes pins the denylist direction: a
+// type medusa has never seen still counts, because over-counting self-heals on
+// the next Stop while under-counting pings "ready" mid-work.
+func TestBuildEventLineStopCountsUnknownTaskTypes(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	stdin := []byte(`{"background_tasks": [{"id": "x1", "type": "something-new", "status": "running"}]}`)
+	m := decodeLine(t, BuildEventLine("Stop", "medusa-ws1-tab1", stdin, now))
+	if got, ok := num(t, m, "outstanding"); !ok || got != 1 {
+		t.Errorf("outstanding = %d (present=%v), want 1", got, ok)
+	}
+}
+
+// The Antigravity CLI (Gemini tabs) sends protojson: the session id is
+// conversationId and the tool name sits inside toolCall.
+func TestBuildEventLineReadsAgyPayloads(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	start := decodeLine(t, BuildEventLine("SessionStart", "ws-1",
+		[]byte(`{"conversationId":"414d61bb-e570-4938-8057-44dedc97d6d9","cwd":"/ws","hookEventName":"SessionStart"}`), now))
+	if start["claude_session_id"] != "414d61bb-e570-4938-8057-44dedc97d6d9" || start["cwd"] != "/ws" {
+		t.Errorf("SessionStart line = %v", start)
+	}
+
+	tool := decodeLine(t, BuildEventLine("PreToolUse", "ws-1",
+		[]byte(`{"toolCall":{"args":{"questions":[]},"id":"call_1","name":"ask_question"},"hookEventName":"PreToolUse"}`), now))
+	if tool["tool"] != "ask_question" {
+		t.Errorf("PreToolUse line = %v", tool)
+	}
+	if !IsQuestionTool("ask_question") {
+		t.Error("agy's ask_question is not recognised as a question")
+	}
+}
+
+// agy's Stop reports fullyIdle instead of a background_tasks list. false is
+// followed by another Stop once the work ends, so it reads as one outstanding
+// task; true reads as none; absent stays unknown.
+func TestBuildEventLineStopReadsFullyIdle(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	cases := []struct {
+		payload string
+		want    int64
+		present bool
+	}{
+		{`{"fullyIdle":false,"terminationReason":"NO_TOOL_CALL"}`, 1, true},
+		{`{"fullyIdle":true,"terminationReason":"NO_TOOL_CALL"}`, 0, true},
+		{`{"terminationReason":"NO_TOOL_CALL"}`, 0, false},
+	}
+	for _, c := range cases {
+		line := decodeLine(t, BuildEventLine("Stop", "ws-1", []byte(c.payload), now))
+		got, ok := num(t, line, "outstanding")
+		if ok != c.present || got != c.want {
+			t.Errorf("%s: outstanding = %d (present %v), want %d (present %v)", c.payload, got, ok, c.want, c.present)
+		}
+	}
+	// Only the events that carry an authoritative count read it.
+	tool := decodeLine(t, BuildEventLine("PostToolUse", "ws-1", []byte(`{"fullyIdle":false}`), now))
+	if _, ok := tool["outstanding"]; ok {
+		t.Errorf("PostToolUse carried an outstanding count: %v", tool)
 	}
 }

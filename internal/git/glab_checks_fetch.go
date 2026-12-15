@@ -79,9 +79,9 @@ func glabTraceArgs(jobID int, branch string) []string {
 	return []string{"ci", "trace", strconv.Itoa(jobID), "--branch=" + branch}
 }
 
-// HasUpstream reports whether branch was ever pushed with tracking. A branch
+// BranchHasUpstream reports whether branch was ever pushed with tracking. A branch
 // without one cannot have an MR worth polling for.
-func HasUpstream(repoPath, branch string) bool {
+func BranchHasUpstream(repoPath, branch string) bool {
 	remote, err := RunGit(repoPath, "config", "--get", "branch."+branch+".remote")
 	return err == nil && remote != ""
 }

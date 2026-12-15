@@ -61,11 +61,7 @@ func (m *Model) restartTab(index int) tea.Cmd {
 		sessionName = tab.Agent.Session
 	}
 	claudeSessionID := tab.ClaudeSessionID
-	tabIsolated := tab.Isolated
-	tabAllowUnsandboxed := tab.AllowUnsandboxedCommands
-	tabPermissionMode := tab.PermissionMode
-	tabFullscreen := tab.Fullscreen
-	tabChrome := tab.Chrome
+	tabOptions := agentTabOptionsFromTab(tab)
 	scriptFullCmd := tab.ScriptFullCmd
 	tab.mu.Unlock()
 
@@ -79,12 +75,16 @@ func (m *Model) restartTab(index int) tea.Cmd {
 	}
 
 	ws := tab.Workspace
+	wsID := string(ws.ID())
 	tabID := tab.ID
 	if sessionName == "" {
 		sessionName = tmux.SessionName("medusa", ws.Name, "1")
 	}
 
-	// Tear down the existing agent (if any) before spawning a new one.
+	// Detach the existing agent (if any) before spawning a new one. Cancelling
+	// the reader is cheap, but closing the agent kills a process group and
+	// waits on it, so it belongs in the command below rather than here on the
+	// UI thread.
 	m.stopPTYReader(tab)
 	tab.mu.Lock()
 	existingAgent := tab.Agent
@@ -92,23 +92,35 @@ func (m *Model) restartTab(index int) tea.Cmd {
 	tab.Running = false
 	tab.autoRestartAttempt = 0
 	tab.mu.Unlock()
-	if existingAgent != nil {
-		_ = m.agentManager.CloseAgent(existingAgent)
-	}
 	tmuxOpts := m.getTmuxOptions()
 
 	tm := m.terminalMetrics()
 	termWidth := tm.Width
 	termHeight := tm.Height
 	assistant := tab.Assistant
-	fullscreen := tabFullscreen && appPty.AgentType(assistant) == appPty.AgentClaude
-	chrome := tabChrome && appPty.AgentType(assistant) == appPty.AgentClaude
+	// A restart relaunches the tab as it was started, minus anything that
+	// belongs to a different assistant.
+	tabOptions = tabOptions.forAssistant(assistant)
+	fullscreen := isFullscreenAssistant(assistant)
 
-	return func() tea.Msg {
+	// A restart does not carry on whatever the agent was doing, so the
+	// activity spinner has to go: Claude Code's Stop hook never fires for the
+	// killed turn, and nothing else would clear it.
+	clearActivity := func() tea.Msg {
+		return messages.AgentInterrupted{WorkspaceID: wsID, SessionName: sessionName}
+	}
+
+	restart := func() tea.Msg {
+		// Kill the session first: that ends the agent and makes the old tmux
+		// client exit on its own, so closing its terminal rarely has to wait
+		// out even the short grace period.
 		_ = tmux.KillSession(sessionName, tmuxOpts)
+		if existingAgent != nil {
+			_ = m.agentManager.CloseAgent(existingAgent)
+		}
 
 		tags := tmux.SessionTags{
-			WorkspaceID: string(ws.ID()),
+			WorkspaceID: wsID,
 			TabID:       string(tabID),
 			CreatedAt:   time.Now().Unix(),
 		}
@@ -121,15 +133,9 @@ func (m *Model) restartTab(index int) tea.Cmd {
 		} else {
 			tags.Type = "agent"
 			tags.Assistant = assistant
-			// Build agent options: resume the Claude conversation if we have
-			// a session ID, and use the tab's per-tab settings.
-			agentOpts := appPty.AgentOptions{
-				Isolated:                 tabIsolated,
-				AllowUnsandboxedCommands: tabAllowUnsandboxed,
-				PermissionMode:           tabPermissionMode,
-				Fullscreen:               fullscreen,
-				Chrome:                   chrome,
-			}
+			// Build agent options: resume the conversation if we have a
+			// session ID, and use the tab's per-tab settings.
+			agentOpts := tabOptions.agentOptions()
 			if claudeSessionID != "" {
 				agentOpts.ClaudeSessionID = claudeSessionID
 				agentOpts.Resume = true
@@ -138,25 +144,27 @@ func (m *Model) restartTab(index int) tea.Cmd {
 		}
 		if err != nil {
 			return ptyTabReattachFailed{
-				WorkspaceID: string(ws.ID()),
+				WorkspaceID: wsID,
 				TabID:       tabID,
 				Err:         err,
 				Stopped:     true,
 				Action:      "restart",
 			}
 		}
-		// Best-effort capture of scrollback (empty for fresh sessions, which is fine).
-		scrollback, _ := tmux.CapturePane(sessionName, tmuxOpts)
+		// No scrollback capture: the session above was just created, so its
+		// history is empty by construction and the capture is a wasted
+		// round-trip to tmux on a path the user is waiting on.
 		return ptyTabReattachResult{
-			WorkspaceID:       string(ws.ID()),
-			TabID:             tabID,
-			Agent:             agent,
-			Rows:              termHeight,
-			Cols:              termWidth,
-			ScrollbackCapture: scrollback,
-			ClaudeSessionID:   claudeSessionID,
-			Fullscreen:        fullscreen,
-			Chrome:            chrome,
+			WorkspaceID:     wsID,
+			TabID:           tabID,
+			Agent:           agent,
+			Rows:            termHeight,
+			Cols:            termWidth,
+			ClaudeSessionID: claudeSessionID,
+			Fullscreen:      fullscreen,
+			Chrome:          tabOptions.Chrome,
 		}
 	}
+
+	return tea.Batch(clearActivity, restart)
 }

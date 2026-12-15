@@ -42,6 +42,20 @@ func DefaultConfig() (*Config, error) {
 				InterruptCount:   2,
 				InterruptDelayMs: 200,
 			},
+			// Codex interrupts the running turn on the first Ctrl-C; a second
+			// one is its quit gesture, so a repeat would kill the session
+			// medusa was only trying to interrupt.
+			"codex": {
+				Command:        "codex",
+				InterruptCount: 1,
+			},
+			// Gemini tabs run Google's Antigravity CLI. One Ctrl-C cancels the
+			// running turn ("Interrupted · What should Antigravity CLI do
+			// instead?"); more at an idle prompt quit it, so one is the count.
+			"gemini": {
+				Command:        "agy",
+				InterruptCount: 1,
+			},
 		},
 	}
 	cfg.Commands, cfg.CommandWarnings = loadUserCommands(paths.ConfigPath)

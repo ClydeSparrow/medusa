@@ -34,16 +34,19 @@ func (t *TabInfo) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// UnmarshalJSON reads Workspace with legacy skip_permissions migration.
+// UnmarshalJSON reads Workspace with the legacy skip_permissions and J/K
+// `order` migrations.
 func (w *Workspace) UnmarshalJSON(b []byte) error {
 	type alias Workspace
 	aux := struct {
 		*alias
 		legacyPermissionFields
+		legacyOrderField
 	}{alias: (*alias)(w)}
 	if err := json.Unmarshal(b, &aux); err != nil {
 		return err
 	}
 	w.PermissionMode = resolvePermissionMode(w.PermissionMode, aux.SkipPermissions)
+	w.SortKey = migrateLegacyOrder(w.SortKey, aux.LegacyOrder)
 	return nil
 }

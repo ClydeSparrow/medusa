@@ -72,8 +72,9 @@ func (a *App) handleRenameProfile(msg messages.RenameProfile) tea.Cmd {
 
 	if a.config.UI.LastProfile == oldName {
 		a.config.UI.LastProfile = newName
-		_ = a.config.SaveUISettings()
 	}
+	a.config.UI.RenameProfileAssistant(oldName, newName)
+	_ = a.config.SaveUISettings()
 
 	// Update in-memory state
 	for _, ws := range a.allWorkspaces {
@@ -179,8 +180,9 @@ func (a *App) handleDeleteProfile(msg messages.DeleteProfile) tea.Cmd {
 
 	if a.config.UI.LastProfile == profile {
 		a.config.UI.LastProfile = ""
-		_ = a.config.SaveUISettings()
 	}
+	a.config.UI.ForgetProfileAssistant(profile)
+	_ = a.config.SaveUISettings()
 
 	// Update in-memory state
 	for _, ws := range a.allWorkspaces {
@@ -198,14 +200,9 @@ func (a *App) handleDeleteProfile(msg messages.DeleteProfile) tea.Cmd {
 
 // handleShowRenameWorkspaceDialog shows the rename workspace dialog.
 func (a *App) handleShowRenameWorkspaceDialog(msg messages.ShowRenameWorkspaceDialog) tea.Cmd {
-	if msg.Workspace.IsPrimaryCheckout() {
-		return a.toast.ShowError("Cannot rename the primary checkout")
-	}
-	if msg.Workspace.IsMainBranch() {
-		return a.toast.ShowError("Cannot rename main/master branch")
-	}
 	a.dialogWorkspace = msg.Workspace
 	a.dialog = common.NewInputDialog(DialogRenameWorkspace, "Rename Workspace", msg.Workspace.Name)
+	a.dialog.SetMessage("Renames the workspace in medusa only — directories, branches and running sessions are untouched.")
 	a.dialog.SetInputValidate(func(s string) string {
 		s = validation.SanitizeInput(s)
 		if s == "" {
@@ -219,17 +216,6 @@ func (a *App) handleShowRenameWorkspaceDialog(msg messages.ShowRenameWorkspaceDi
 		}
 		return ""
 	})
-	tabsInfo, _ := a.center.GetTabsInfoForWorkspace(string(msg.Workspace.ID()))
-	hasAgentTabs := false
-	for _, t := range tabsInfo {
-		if t.Assistant != "" && t.Status != "stopped" {
-			hasAgentTabs = true
-			break
-		}
-	}
-	if hasAgentTabs {
-		a.dialog.SetMessage("Running agent sessions will be restarted.")
-	}
 	a.dialog.SetSize(a.width, a.height)
 	a.dialog.SetShowKeymapHints(a.config.UI.ShowKeymapHints)
 	a.dialog.Show()
@@ -272,6 +258,16 @@ func (a *App) handleShowDeleteWorkspaceDialog(msg messages.ShowDeleteWorkspaceDi
 	title := "Delete Worktree"
 	body := fmt.Sprintf("Delete worktree '%s' and its branch?", msg.Workspace.Name)
 
+	if !msg.Workspace.UsesWorktree() {
+		// This one owns no directory and no branch, so saying it does would be
+		// asking the user to confirm something that will not happen.
+		title = "Remove Workspace"
+		body = fmt.Sprintf(
+			"Remove '%s' from medusa? The repo directory and its branch are left alone.",
+			msg.Workspace.Name,
+		)
+	}
+
 	if msg.Workspace.IsOrphaned() {
 		switch msg.Workspace.Orphan {
 		case data.OrphanMetadata:
@@ -288,32 +284,6 @@ func (a *App) handleShowDeleteWorkspaceDialog(msg messages.ShowDeleteWorkspaceDi
 		title,
 		body,
 	)
-	a.dialog.SetSize(a.width, a.height)
-	a.dialog.SetShowKeymapHints(a.config.UI.ShowKeymapHints)
-	a.dialog.Show()
-}
-
-// handleShowCustomizeTabDialog shows the customize tab dialog: a Sandbox
-// checkbox with an "Allow unsandboxed commands" sub-checkbox, "Fullscreen TUI"
-// and "Chrome" checkboxes, plus a "Starting Mode" select that wires through to
-// claude --permission-mode.
-func (a *App) handleShowCustomizeTabDialog() {
-	if a.activeWorkspace == nil {
-		return
-	}
-	a.dialog = common.NewInputDialog(DialogCustomizeTab, "New Claude Tab", "")
-	a.dialog.SetInputHidden(true)
-	a.dialog.SetMessage("Configure settings for this tab.")
-	a.dialog.SetSelect("Starting Mode:", permissionModeOptions(), defaultPermissionMode(a.config.UI.LastPermissionMode))
-	a.dialog.SetCheckbox("Sandboxed", a.config.UI.LastIsolated)
-	a.dialog.SetCheckboxDescription(1, "Sandboxes subprocess calls including Bash commands. Tool use does not use sandbox (e.g. Write, Edit).")
-	a.dialog.SetCheckbox2("Allow unsandboxed commands", a.config.UI.LastAllowUnsandboxedCommands)
-	a.dialog.SetCheckboxDescription(2, "Allows Claude to try run blocked commands outside of the sandbox, using the user's allowed permissions. Do not use in 'Bypass Permissions' mode.")
-	a.dialog.SetCheckbox2RequiresFirst(true)
-	a.dialog.SetCheckbox3("Fullscreen TUI", a.config.UI.LastFullscreen)
-	a.dialog.SetCheckboxDescription(3, "Runs Claude in its fullscreen renderer and forwards the mouse to Claude. Requires Claude Code v2.1.89+.")
-	a.dialog.SetCheckbox4("Chrome", a.config.UI.LastChrome)
-	a.dialog.SetCheckboxDescription(4, "Launches Claude with Claude in Chrome (--chrome) so it can drive your browser. Off passes --no-chrome. Adds tools to every session's context.")
 	a.dialog.SetSize(a.width, a.height)
 	a.dialog.SetShowKeymapHints(a.config.UI.ShowKeymapHints)
 	a.dialog.Show()

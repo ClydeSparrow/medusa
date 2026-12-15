@@ -4,9 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -25,24 +22,78 @@ type AgentOptions struct {
 	Isolated                 bool   // Enable Claude's built-in sandbox via --settings
 	AllowUnsandboxedCommands bool   // sandbox.allowUnsandboxedCommands; only used when Isolated is true
 	PermissionMode           string // claude --permission-mode value (acceptEdits, plan, auto, bypassPermissions)
-	// Fullscreen selects Claude's fullscreen TUI renderer via
-	// CLAUDE_CODE_NO_FLICKER (1 on, 0 off) and marks the tmux session
-	// accordingly. It is always passed explicitly: see buildAgentCommand.
-	Fullscreen bool
 	// Chrome enables Claude in Chrome via --chrome, and --no-chrome when false.
-	// Like Fullscreen it is always passed explicitly: see chromeFlag.
+	// It is always passed explicitly: see chromeFlag.
 	Chrome bool
-	// FirstPrompt is passed as claude's positional prompt, so it is submitted
-	// when the session starts. Only a tab's first launch sets it, and it is
-	// dropped whenever Resume is set: a resumed session already ran it.
-	FirstPrompt string
+	// Cwd is the directory the agent runs in (the tmux pane's start
+	// directory). claudeSessionArgs needs it to tell whether the worktree has
+	// any conversation to continue when the recorded session id has none;
+	// CreateAgentWithTags fills it in.
+	Cwd string
+	// CodexSandbox is codex's --sandbox policy. CodexAuto enables automatic
+	// approval review. Web search is always enabled for Codex launches.
+	CodexSandbox string
+	CodexAuto    bool
+	// GeminiMode is agy's --mode (auto, accept-edits, plan) for a Gemini tab.
+	GeminiMode string
+	// InitialPromptFile names a file holding the agent's first prompt. The
+	// command reads it into the positional argument after "--" (so text
+	// starting with a dash is not read as a flag) and deletes it. The prompt
+	// travels by file because tmux refuses a command over ~16 KB, and the
+	// agent command is part of a tmux new-session command line. It applies to
+	// a fresh launch only and is never written to TabInfo, so a restore,
+	// reattach or restart cannot replay it. Command substitution drops
+	// trailing newlines, which a prompt does not miss.
+	InitialPromptFile string
+
+	// statusWatch is the pipe-pane command a Gemini tab runs before agy (see
+	// geminiStatusWatch). PrepareAgent fills it in, since it needs the hooks
+	// socket and the emit binary, which buildAgentCommand does not resolve.
+	statusWatch string
+	// mcpConfig is the medusa MCP config passed to a Claude tab via
+	// --mcp-config. PrepareAgent fills it in only when the file exists, so
+	// buildAgentCommand stays free of filesystem checks.
+	mcpConfig string
+	// ports is the shared allocator that gives the agent WORKSPACE_PORT;
+	// CreateAgentWithTags fills it in from the manager. Nil for a headless
+	// launch, which falls back to the port persisted on the workspace.
+	ports *process.PortAllocator
 }
+
+// claudeTerminalEnv tells Claude Code what medusa's terminal can draw, where
+// its own detection gets it wrong inside tmux. Both are prefixed to the pane's
+// command rather than set on the client, because a pane inherits the tmux
+// server's environment and that server outlives any one medusa.
+//
+//   - CLAUDE_CODE_TMUX_TRUECOLOR: Claude clamps to 256 colors whenever $TMUX
+//     is set, on the assumption that tmux will not pass truecolor through.
+//     medusa's tmux client advertises RGB, so the clamp only costs fidelity:
+//     every theme color was quantised to the nearest cube entry (the prompt
+//     background 55,55,55 became palette 237; code spans 177,185,249 became
+//     palette 153).
+//   - CLAUDE_CODE_FORCE_STRIKETHROUGH: Claude renders ~~text~~ only for
+//     terminals it recognises, and inside tmux it recognises one only through
+//     variables leaked from the terminal that started the tmux server
+//     (LC_TERMINAL=iTerm2). Started from anything else, it printed the literal
+//     tildes, though the whole chain draws strikethrough.
+//
+// The tmux half (RGB, strikethrough) is tmux.clientFeatures.
+const claudeTerminalEnv = "CLAUDE_CODE_TMUX_TRUECOLOR=1 CLAUDE_CODE_FORCE_STRIKETHROUGH=1"
 
 // buildAgentCommand assembles the env-prefixed shell command for an agent.
 // It is pure: all filesystem side effects (profile dir setup, settings/hook
-// injection) are performed by the caller, which passes the resolved profileDir
-// and mcpConfig paths.
-func buildAgentCommand(agentType AgentType, command, sessionName, profileDir, mcpConfig string, opts AgentOptions) string {
+// injection) are performed by the caller, which passes the resolved profileDir.
+func buildAgentCommand(agentType AgentType, command, sessionName, profileDir string, opts AgentOptions) string {
+	if agentType == AgentCodex {
+		// profileDir is the profile's CODEX_HOME for a Codex tab: it holds the
+		// same role CLAUDE_CONFIG_DIR does, and every Codex flag differs from
+		// Claude's, so the two command lines share nothing below.
+		return buildCodexCommand(command, sessionName, profileDir, opts)
+	}
+	if agentType == AgentGemini {
+		// profileDir is the profile's Gemini home, passed to --gemini_dir.
+		return buildGeminiCommand(command, sessionName, profileDir, opts.statusWatch, opts)
+	}
 	cmd := fmt.Sprintf("MEDUSA_SESSION_NAME=%s %s", shellutil.Quote(sessionName), command)
 	if agentType == AgentClaude && profileDir != "" {
 		cmd = fmt.Sprintf("CLAUDE_CONFIG_DIR=%s %s", shellutil.Quote(profileDir), cmd)
@@ -58,14 +109,11 @@ func buildAgentCommand(agentType AgentType, command, sessionName, profileDir, mc
 	if agentType == AgentClaude {
 		cmd += " --enable-auto-mode"
 	}
-	if agentType == AgentClaude && mcpConfig != "" {
-		// The file is absent whenever medusa-mcp could not be resolved, so its
-		// existence is the whole gate. --mcp-config is additive and stays that
-		// way: --strict-mcp-config would drop every MCP server the user
-		// configured themselves, trading their setup for one journal tool.
-		if _, err := os.Stat(mcpConfig); err == nil {
-			cmd += " --mcp-config " + shellutil.Quote(mcpConfig)
-		}
+	if agentType == AgentClaude && opts.mcpConfig != "" {
+		// --mcp-config is additive and stays that way: --strict-mcp-config
+		// would drop every MCP server the user configured themselves, trading
+		// their setup for one journal tool.
+		cmd += " --mcp-config " + shellutil.Quote(opts.mcpConfig)
 	}
 	if agentType == AgentClaude {
 		cmd += chromeFlag(opts.Chrome)
@@ -73,20 +121,13 @@ func buildAgentCommand(agentType AgentType, command, sessionName, profileDir, mc
 	if opts.Isolated && agentType == AgentClaude {
 		cmd += " --settings " + shellutil.Quote(config.ClaudeSandboxSettingsJSON(opts.AllowUnsandboxedCommands))
 	}
-	if agentType == AgentClaude && opts.FirstPrompt != "" && !opts.Resume {
-		// "--" ends the options, so a variadic flag such as --mcp-config can
-		// never swallow the prompt as one more value.
-		cmd += " -- " + shellutil.Quote(opts.FirstPrompt)
-	}
 	if agentType == AgentClaude {
-		// State the renderer explicitly in both directions. Claude's /tui command
-		// persists the user's choice as "tui" in the profile's settings.json, and
-		// that setting wins whenever the env var is absent — so merely omitting
-		// the var for a default-mode tab would still launch fullscreen once any
-		// session in that profile had ever run /tui fullscreen.
-		cmd = "CLAUDE_CODE_NO_FLICKER=" + noFlickerValue(opts.Fullscreen) + " " + cmd
+		// Always launch Claude in its fullscreen renderer so it owns its
+		// viewport and scrollback inside tmux, overriding any persisted tui
+		// setting in the profile's settings.json.
+		cmd = "CLAUDE_CODE_NO_FLICKER=1 " + claudeTerminalEnv + " " + cmd
 	}
-	return cmd
+	return cmd + initialPromptArg(opts)
 }
 
 // chromeFlag states the Chrome integration in both directions. The profile's
@@ -100,11 +141,14 @@ func chromeFlag(enabled bool) string {
 	return " --no-chrome"
 }
 
-func noFlickerValue(fullscreen bool) string {
-	if fullscreen {
-		return "1"
+// initialPromptArg returns the trailing "-- <prompt>" for a fresh launch, and
+// nothing on a resume: a resumed conversation already had its first prompt.
+func initialPromptArg(opts AgentOptions) string {
+	if opts.InitialPromptFile == "" || opts.Resume {
+		return ""
 	}
-	return "0"
+	file := shellutil.Quote(opts.InitialPromptFile)
+	return ` -- "$(cat ` + file + `; rm -f ` + file + `)"`
 }
 
 // GenerateSessionID returns a new random UUID v4 string.
@@ -126,11 +170,20 @@ func GenerateSessionID() string {
 	return string(buf[:])
 }
 
+// agentCloseGrace is how long an agent's terminal gets to exit on SIGTERM
+// before it is killed. Every agent terminal's process group is just a tmux
+// client (see tmux.ClientCommandWithTags) — the agent itself runs under the
+// tmux server and outlives this kill — so there is nothing to shut down
+// gracefully, and the default grace only stalls the caller.
+const agentCloseGrace = 20 * time.Millisecond
+
 // AgentType represents the type of AI agent
 type AgentType string
 
 const (
 	AgentClaude AgentType = "claude"
+	AgentCodex  AgentType = "codex"
+	AgentGemini AgentType = "gemini"
 )
 
 // Agent represents a running AI agent instance
@@ -161,126 +214,27 @@ func NewAgentManager(cfg *config.Config) *AgentManager {
 	}
 }
 
-// SetPortAllocator wires the shared port allocator so launched agents receive
-// WORKSPACE_PORT. Pass the ScriptRunner's own allocator (Ports()); a separate
-// one would hand out ports that don't match the scripts'.
-func (m *AgentManager) SetPortAllocator(p *process.PortAllocator) {
-	m.ports = p
-}
-
-// workspacePortEnv returns the WORKSPACE_PORT / WORKSPACE_PORT_RANGE assignments
-// for ws, or nil when no allocator is wired. Kept separate so the launch env is
-// unit-testable without a tmux session.
-func workspacePortEnv(ports *process.PortAllocator, root string) []string {
-	if ports == nil || root == "" {
-		return nil
-	}
-	port, rangeEnd := ports.PortRange(root)
-	return []string{
-		fmt.Sprintf("WORKSPACE_PORT=%d", port),
-		fmt.Sprintf("WORKSPACE_PORT_RANGE=%d-%d", port, rangeEnd),
-	}
-}
-
 // CreateAgentWithTags creates a new agent for the given workspace with tmux tags.
 func (m *AgentManager) CreateAgentWithTags(ws *data.Workspace, agentType AgentType, sessionName string, rows, cols uint16, tags tmux.SessionTags, opts AgentOptions) (*Agent, error) {
-	if agentType == AgentClaude && ws.Profile == "" {
-		return nil, fmt.Errorf("cannot start Claude agent without a profile (workspace %q)", ws.Name)
-	}
-	assistantCfg, ok := m.config.Assistants[string(agentType)]
-	if !ok {
-		return nil, fmt.Errorf("unknown agent type: %s", agentType)
-	}
-	if sessionName == "" {
-		sessionName, _ = tmux.NextUniqueSessionName(ws.Name, tmux.DefaultOptions())
-	}
-	if err := tmux.EnsureAvailable(); err != nil {
+	opts.ports = m.ports
+	p, err := PrepareAgent(m.config, ws, agentType, sessionName, opts)
+	if err != nil {
 		return nil, err
 	}
-
-	sessionEnv := agentSessionEnv(m.ports, m.config.Paths.ProfilesRoot, ws)
-
-	var profileDir string
-	if agentType == AgentClaude && ws.Profile != "" {
-		profileDir = filepath.Join(m.config.Paths.ProfilesRoot, ws.Profile)
-		_ = os.MkdirAll(profileDir, 0755)
-		if m.config.UI.SyncProfilePlugins {
-			_ = config.SyncProfileSharedDirs(m.config.Paths.ProfilesRoot, ws.Profile)
-		}
-		// Re-assert medusa's activity hooks on every launch, not just at
-		// startup. The profile settings.json has other writers (Claude Code,
-		// plugin sync), so a hook set injected at startup can be clobbered
-		// mid-session; without this the agent stops reporting busy/idle and the
-		// dashboard spinner silently dies until the next medusa restart. Atomic
-		// and sequential with the sync above, so the two never race.
-		_ = config.InjectHooks(profileDir, m.config.Paths.HooksDir, config.ResolveHookEmitBinary())
-		// The status line must be written into the worktree: Claude ignores
-		// statusLine from the CLAUDE_CONFIG_DIR profile, reading it only from
-		// project settings in the working directory.
-		_ = config.SyncWorkspaceStatusLine(ws.Root(), m.config.Paths.StatusLineScript)
-		// Inject global permissions into the profile if enabled
-		if m.config.UI.GlobalPermissions {
-			global, err := config.LoadGlobalPermissions(m.config.Paths.GlobalPermissionsPath)
-			if err == nil && (len(global.Allow) > 0 || len(global.Deny) > 0) {
-				_ = config.InjectGlobalPermissions(profileDir, global)
-			}
-		}
-		// Strip any leftover Edit(**) from a previous agent run so users
-		// aren't silently still operating with the (now-removed) "allow edits"
-		// pre-grant. See config.StripAllowEdits.
-		_ = config.StripAllowEdits(ws.Root())
-		// Inject compound command approval hook if enabled
-		if m.config.UI.CompoundApprove {
-			if exe, err := os.Executable(); err == nil {
-				hookBin := filepath.Join(filepath.Dir(exe), "medusa-approve-compound")
-				if _, err := os.Stat(hookBin); err == nil {
-					_ = config.InjectCompoundApproveHook(profileDir, hookBin)
-				}
-			}
-		}
-	}
-
-	// Pre-trust the workspace directory so Claude doesn't prompt
-	// Use profile config dir if set, otherwise default ~/.claude.json
-	if agentType == AgentClaude {
-		_ = config.InjectTrustedDirectory(ws.Root(), profileDir)
-	}
-
-	// bypassPermissions still triggers Claude's confirmation dialog the first
-	// time it's used; suppress it for users who explicitly chose it from our
-	// launcher dropdown.
-	if agentType == AgentClaude && opts.PermissionMode == "bypassPermissions" {
-		_ = config.InjectSkipPermissionPrompt(profileDir)
-	}
-
-	agentCommand := envAssignments(sessionEnv) + buildAgentCommand(agentType, assistantCfg.Command, sessionName, profileDir, m.config.Paths.MCPConfigPath, opts)
-
-	// Create terminal with agent command, falling back to shell on exit
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/bash"
-	}
-
-	// Execute agent, then reset terminal state and drop to shell
-	// Reset sequence: stty sane (terminal modes), exit alt screen, show cursor, reset attrs, RIS
-	// Use -l flag to start login shell so .zshrc/.bashrc are loaded
-	fullCommand := fmt.Sprintf("%s; stty sane; printf '\\033[?1049l\\033[?25h\\033[0m\\033c'; echo 'Agent exited. Dropping to shell...'; export TERM=xterm-256color; exec %s -l", agentCommand, shell)
-
-	// Fullscreen mark and the CLAUDE_CODE_NO_FLICKER env var must agree: both
-	// are gated on agentType == AgentClaude, matching buildAgentCommand's gate.
-	tags.Fullscreen = agentType == AgentClaude && opts.Fullscreen
-	termCommand, clientEnv := agentTerminalLaunch(sessionName, ws, fullCommand, tags, sessionEnv)
+	// Mark fullscreen agent sessions (Claude, Codex, Gemini) so tmux enables
+	// mouse forwarding for their alternate-screen renderers.
+	tags.Fullscreen = p.Fullscreen
+	termCommand, clientEnv := agentTerminalLaunch(p.SessionName, ws, p.Command, tags, p.agentEnv)
 	term, err := NewWithSize(termCommand, ws.Root(), clientEnv, rows, cols)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create terminal: %w", err)
 	}
-
 	agent := &Agent{
 		Type:      agentType,
 		Terminal:  term,
 		Workspace: ws,
-		Config:    assistantCfg,
-		Session:   sessionName,
+		Config:    p.Config,
+		Session:   p.SessionName,
 	}
 
 	m.mu.Lock()
@@ -331,7 +285,7 @@ func (m *AgentManager) CreateViewerWithTags(ws *data.Workspace, command string, 
 // CloseAgent closes an agent
 func (m *AgentManager) CloseAgent(agent *Agent) error {
 	if agent.Terminal != nil {
-		_ = agent.Terminal.Close()
+		_ = agent.Terminal.CloseWithGrace(agentCloseGrace)
 	}
 
 	// Remove from list
@@ -360,29 +314,21 @@ func (m *AgentManager) CloseAll() {
 	for _, agents := range agentsByWorkspace {
 		for _, agent := range agents {
 			if agent.Terminal != nil {
-				_ = agent.Terminal.Close()
+				_ = agent.Terminal.CloseWithGrace(agentCloseGrace)
 			}
 		}
 	}
 }
 
-// MigrateWorkspaceAgents moves agent state from oldID to newID after a workspace rename.
-// It updates the workspace pointer and tmux session names on each agent without closing terminals.
-// oldName/newName are workspace display names used to compute tmux session name prefixes.
-func (m *AgentManager) MigrateWorkspaceAgents(oldID, newID data.WorkspaceID, ws *data.Workspace, oldName, newName string) {
+// RenameAgentSessions rewrites the tmux session names recorded for a
+// workspace's agents, given the old-to-new mapping the rename performed.
+func (m *AgentManager) RenameAgentSessions(wsID data.WorkspaceID, renamed map[string]string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	oldPrefix := tmux.SessionName("medusa", oldName) + "-"
-	newPrefix := tmux.SessionName("medusa", newName) + "-"
-	if agents, ok := m.agents[oldID]; ok {
-		for _, agent := range agents {
-			agent.Workspace = ws
-			if strings.HasPrefix(agent.Session, oldPrefix) {
-				agent.Session = newPrefix + strings.TrimPrefix(agent.Session, oldPrefix)
-			}
+	for _, agent := range m.agents[wsID] {
+		if newName, ok := renamed[agent.Session]; ok {
+			agent.Session = newName
 		}
-		m.agents[newID] = agents
-		delete(m.agents, oldID)
 	}
 }
 
@@ -398,7 +344,7 @@ func (m *AgentManager) CloseWorkspaceAgents(ws *data.Workspace) {
 	m.mu.Unlock()
 	for _, agent := range agents {
 		if agent.Terminal != nil {
-			_ = agent.Terminal.Close()
+			_ = agent.Terminal.CloseWithGrace(agentCloseGrace)
 		}
 	}
 }

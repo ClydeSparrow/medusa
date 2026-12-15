@@ -6,17 +6,19 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Skowt/medusa/internal/caffeinate"
+
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/Skowt/medusa/internal/config"
 	"github.com/Skowt/medusa/internal/data"
 	"github.com/Skowt/medusa/internal/git"
+	"github.com/Skowt/medusa/internal/gitreview"
 	"github.com/Skowt/medusa/internal/hooks"
 	"github.com/Skowt/medusa/internal/journal"
 	"github.com/Skowt/medusa/internal/logging"
 	"github.com/Skowt/medusa/internal/messages"
-	"github.com/Skowt/medusa/internal/permissions"
 	"github.com/Skowt/medusa/internal/process"
 	"github.com/Skowt/medusa/internal/skillstats"
 	"github.com/Skowt/medusa/internal/supervisor"
@@ -101,9 +103,13 @@ type App struct {
 	gitStatusInFlight   map[string]bool
 	gitStatusInFlightMu sync.Mutex
 	focusedPane         messages.PaneType
+	loggedFirstMotion   bool // one-time log of the first pointer-motion event, for diagnosing hover
+	mouseModePhase      int  // 0 = not started, 1 = nudging, 2 = settled (see mouseMode)
 	showWelcome         bool
+	stayHome            bool // set by goHome: no reload may auto-activate a workspace
 	monitorMode         bool
 	monitorFilter       string
+	lobbyReturnID       string // workspace to go back to when the Lobby hotkey is pressed again
 	monitorLayoutKey    string
 	monitorCanvas       *compositor.Canvas
 
@@ -121,8 +127,11 @@ type App struct {
 	centerBtnIndex   int
 
 	// UI Components
-	layout          *layout.Manager
-	dashboard       *dashboard.Model
+	layout    *layout.Manager
+	dashboard *dashboard.Model
+	// externalClosing holds workspaces an outside delete announced, whose
+	// deleting spinner the next reload clears.
+	externalClosing map[string]time.Time
 	center          *center.Model
 	sidebar         *sidebar.TabbedSidebar
 	sidebarTerminal *sidebar.TerminalModel
@@ -139,7 +148,6 @@ type App struct {
 	toast           *common.ToastModel
 	profileManager  *common.ProfileManager
 	creationOverlay *common.ProgressOverlay
-
 	// Dialog context
 	dialogWorkspace     *data.Workspace
 	dialogDefaultName   string
@@ -157,13 +165,6 @@ type App struct {
 	fileWatcher    *git.FileWatcher
 	fileWatcherCh  chan messages.FileWatcherEvent
 	fileWatcherErr error
-
-	// Permission watcher
-	permissionWatcher  *permissions.PermissionWatcher
-	permWatcherCh      chan messages.PermissionWatcherEvent
-	pendingPermissions []common.PendingPermission
-	permissionsDialog  *common.PermissionsDialog
-	permissionsEditor  *common.PermissionsEditor
 
 	// Layout
 	width, height int
@@ -209,6 +210,13 @@ type App struct {
 
 	// Repo checklist and ticket launch (app_repo_checklist.go, app_ticket_launch.go).
 	launch launchState
+	// caffeinate holds `caffeinate -d` while the toolbar's [C] is on. Nil
+	// where caffeinate is unavailable, which hides the button.
+	caffeinate *caffeinate.Keeper
+
+	// gitReview serves the live diff-review pages. It stays idle until
+	// [Review Changes] is pressed for the first time.
+	gitReview *gitreview.Service
 
 	// Hooks socket server (Claude Code lifecycle events)
 	hooksServer         *hooks.Server
@@ -225,14 +233,20 @@ type App struct {
 	// goes quiet even while background agents work, so idle must not read as
 	// "done" while this is non-zero. See applyHookStateTransition.
 	hookOutstanding map[string]int
+	// Hook lifecycle is tracked per tmux session so multiple agent tabs in one
+	// workspace cannot clear or overwrite each other's state. Workspace state
+	// is derived from these maps for dashboard rendering and persistence.
+	hookTabStates      map[string]hooks.EventType
+	hookTabLastStamp   map[string]hookEventStamp
+	hookTabOutstanding map[string]int
 
 	// Auto-start agent
-	pendingAutoLaunch  string // workspace root for post-creation auto-launch
-	pendingAgentLaunch string // workspace root for activation auto-launch
+	pendingAutoLaunch  string // workspace ID for post-creation auto-launch
+	pendingAgentLaunch string // workspace ID for activation auto-launch
 
 	// Profile gate
-	pendingProfileLaunch     string
-	pendingProfileLaunchRoot string
+	pendingProfileLaunch   string
+	pendingProfileLaunchID string
 
 	// Delayed mark-read for previewed workspaces
 	markReadToken int
@@ -243,6 +257,10 @@ type App struct {
 
 	// Terminal capabilities
 	keyboardEnhancements tea.KeyboardEnhancementsMsg
+	// terminalBlurred is true while medusa's own terminal window has lost
+	// focus (tea.BlurMsg). Zero means focused, which is also the only sane
+	// answer for a terminal that never reports focus at all.
+	terminalBlurred bool
 
 	// Perf tracking
 	lastInputAt         time.Time
@@ -320,9 +338,6 @@ func New(version, commit, date string) (*App, error) {
 		fileWatcher = nil
 	}
 
-	// Create permission watcher event channel
-	permWatcherCh := make(chan messages.PermissionWatcherEvent, 10)
-
 	ctx := context.Background()
 	app := &App{
 		config:              cfg,
@@ -337,7 +352,6 @@ func New(version, commit, date string) (*App, error) {
 		fileWatcher:         fileWatcher,
 		fileWatcherCh:       fileWatcherCh,
 		fileWatcherErr:      fileWatcherErr,
-		permWatcherCh:       permWatcherCh,
 		layout:              layout.NewManager(),
 		dashboard:           dashboard.New(),
 		center:              center.New(cfg),
@@ -362,6 +376,9 @@ func New(version, commit, date string) (*App, error) {
 		hookWorkspaceStates: make(map[string]hooks.EventType),
 		hookLastStamp:       make(map[string]hookEventStamp),
 		hookOutstanding:     make(map[string]int),
+		hookTabStates:       make(map[string]hooks.EventType),
+		hookTabLastStamp:    make(map[string]hookEventStamp),
+		hookTabOutstanding:  make(map[string]int),
 		dirtyWorkspaces:     make(map[string]bool),
 	}
 	app.supervisor = supervisor.New(ctx)
@@ -372,6 +389,7 @@ func New(version, commit, date string) (*App, error) {
 	}
 	// Route PTY messages through the app-level pump.
 	app.center.SetMsgSink(app.enqueueExternalMsg)
+	app.wireGitReview(cfg.Paths.MetadataRoot)
 	app.sidebarTerminal.SetMsgSink(app.enqueueExternalMsg)
 	// Apply saved theme before creating styles
 	common.SetCurrentTheme(common.ThemeID(cfg.UI.Theme))
@@ -390,6 +408,10 @@ func New(version, commit, date string) (*App, error) {
 	app.setKeymapHintsEnabled(cfg.UI.ShowKeymapHints)
 	app.setGroupRetroEnabled(cfg.UI.GroupRetro)
 	app.dashboard.SetTicketLaunchEnabled(cfg.TicketLaunch != nil)
+	if caffeinate.Supported() {
+		app.caffeinate = caffeinate.New()
+		app.dashboard.SetCaffeinate(true, false)
+	}
 	// Propagate tmux config to components
 	app.center.SetTmuxConfig(tmuxOpts.ServerName, tmuxOpts.ConfigPath)
 	app.supervisor.Start("center.tab_actor", app.center.RunTabActor, supervisor.WithRestartPolicy(supervisor.RestartAlways))
@@ -400,10 +422,9 @@ func New(version, commit, date string) (*App, error) {
 		app.supervisor.Start("git.file_watcher", fileWatcher.Run, supervisor.WithBackoff(500*time.Millisecond))
 	}
 
-	// Create permission watcher if global permissions is enabled
-	if cfg.UI.GlobalPermissions {
-		app.initPermissionWatcher()
-	}
+	// Profiles used to share one skills/plugins tree through a symlink. Give
+	// any profile still linked that way its own copy before anything reads it.
+	_ = config.HealSharedProfileLinks(cfg.Paths.ProfilesRoot)
 
 	// Inject hooks into all profiles and start the hooks socket server. The
 	// emit binary is resolved once; when missing (e.g. `go run` dev builds
@@ -441,7 +462,6 @@ func (a *App) Init() tea.Cmd {
 		a.startMRStatusPoller(mrStatusFirstDelay),
 		a.checkTmuxAvailable(),
 		a.startFileWatcher(),
-		a.startPermissionWatcher(),
 		a.checkForUpdates(),
 	}
 	if a.fileWatcherErr != nil {
@@ -449,38 +469,4 @@ func (a *App) Init() tea.Cmd {
 	}
 	cmds = append(cmds, a.userCommandWarningToast())
 	return a.safeBatch(cmds...)
-}
-
-// Shutdown releases resources that may outlive the Bubble Tea program.
-func (a *App) Shutdown() {
-	a.shutdownOnce.Do(func() {
-		// Close terminals and scripts first. The supervisor's tab actor
-		// may be blocked on a PTY write (a raw syscall that ignores
-		// context cancellation). Closing the PTY file descriptors here
-		// unblocks those writes so the supervisor can stop cleanly.
-		if a.center != nil {
-			a.center.Close()
-		}
-		if a.sidebarTerminal != nil {
-			a.sidebarTerminal.CloseAll()
-		}
-		if a.scripts != nil {
-			a.scripts.StopAll()
-		}
-		if a.supervisor != nil {
-			a.supervisor.Stop()
-		}
-		if a.fileWatcher != nil {
-			_ = a.fileWatcher.Close()
-		}
-		if a.permissionWatcher != nil {
-			_ = a.permissionWatcher.Close()
-		}
-		if a.hooksServer != nil {
-			_ = a.hooksServer.Close()
-		}
-		if a.skillUsage != nil {
-			_ = a.skillUsage.Close()
-		}
-	})
 }

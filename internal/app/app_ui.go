@@ -91,7 +91,7 @@ func (a *App) exitPrefix() {
 func (a *App) handlePrefixCommand(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	// Helper to move monitor selection
 	moveMonitorTile := func(dx, dy int) {
-		tabs := a.center.MonitorTabs()
+		tabs := a.monitorTabs()
 		if len(tabs) == 0 {
 			return
 		}
@@ -198,18 +198,8 @@ func (a *App) handlePrefixCommand(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 			if !a.tmuxAvailable {
 				return true, a.toast.ShowError("tmux required to create tabs. " + a.tmuxInstallHint)
 			}
-			ws := a.activeWorkspace
-			return true, func() tea.Msg {
-				return messages.LaunchAgent{
-					Assistant:                "claude",
-					Workspace:                ws,
-					Isolated:                 a.config.UI.LastIsolated,
-					AllowUnsandboxedCommands: a.config.UI.LastAllowUnsandboxedCommands,
-					PermissionMode:           defaultPermissionMode(a.config.UI.LastPermissionMode),
-					Fullscreen:               a.config.UI.LastFullscreen,
-					Chrome:                   a.config.UI.LastChrome,
-				}
-			}
+			launch := a.lastUsedLaunch(a.activeWorkspace, a.stickyAssistant(a.activeWorkspace))
+			return true, func() tea.Msg { return launch }
 		}
 		return true, nil
 
@@ -271,19 +261,13 @@ func (a *App) handlePrefixCommand(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	case key.Matches(msg, a.keymap.Monitor):
 		return true, a.toggleMonitorMode()
 
+	case key.Matches(msg, a.keymap.Lobby):
+		return true, a.handleToggleLobby()
+
 	case key.Matches(msg, a.keymap.Help):
 		a.helpOverlay.SetSize(a.width, a.height)
 		a.helpOverlay.Toggle()
 		return true, nil
-
-	case key.Matches(msg, a.keymap.GlobalPerms):
-		if !a.config.UI.GlobalPermissions {
-			return true, a.toast.ShowInfo("Global permissions is disabled")
-		}
-		if len(a.pendingPermissions) == 0 {
-			return true, a.toast.ShowInfo("No pending permissions to review")
-		}
-		return true, func() tea.Msg { return messages.ShowPermissionsDialog{} }
 
 	case key.Matches(msg, a.keymap.Quit):
 		a.showQuitDialog()
@@ -392,12 +376,6 @@ func (a *App) updateLayout() {
 	}
 	if a.settingsDialog != nil {
 		a.settingsDialog.SetSize(a.width, a.height)
-	}
-	if a.permissionsDialog != nil {
-		a.permissionsDialog.SetSize(a.width, a.height)
-	}
-	if a.permissionsEditor != nil {
-		a.permissionsEditor.SetSize(a.width, a.height)
 	}
 }
 

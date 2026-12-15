@@ -196,19 +196,54 @@ func (m *Model) renderTabBar() string {
 		x += plusWidth
 	}
 
-	// --- Right-align the note by padding out to the content edge. ---
-	if nWidth > 0 {
-		pad := width - x - nWidth
+	// --- Session-id badge, drawn only out of leftover slack. ---
+	// Temporary instrumentation: a tab's Claude session id changes underneath
+	// it (a SessionStart adoption, /clear, a restart's resume), and showing it
+	// is how we watch that happen. It is deliberately outside the width
+	// budgeting above — it takes only what the tabs and the note left unused,
+	// so it can never push a tab out of view or truncate the note.
+	var badge string
+	badgeWidth, badgeGap := 0, 0
+	if slack := width - x - nWidth; slack > 0 {
+		reserve := slack
+		if nWidth > 0 {
+			reserve-- // keep one cell between the note and the badge
+		}
+		if badge = m.sessionIDBadge(reserve); badge != "" {
+			badgeWidth = lipgloss.Width(badge)
+			if nWidth > 0 {
+				badgeGap = 1
+			}
+		}
+	}
+
+	// --- Right-align note then badge against the content edge. The badge goes
+	// last so the session id is always the rightmost thing on the line. ---
+	if nWidth > 0 || badgeWidth > 0 {
+		pad := width - x - nWidth - badgeGap - badgeWidth
 		if pad < 0 {
 			pad = 0
 		}
 		segments = append(segments, strings.Repeat(" ", pad))
 		x += pad
+	}
 
+	if nWidth > 0 {
 		noteStyle := lipgloss.NewStyle().Foreground(common.ColorPrimary)
 		truncated := ansi.Truncate(note, nWidth, "…")
 		m.addHit(tabHitNote, -1, x, nWidth)
 		segments = append(segments, noteStyle.Render(truncated))
+		x += nWidth
+	}
+
+	if badgeWidth > 0 {
+		if badgeGap > 0 {
+			segments = append(segments, " ")
+			x += badgeGap
+		}
+		m.addHit(tabHitSessionID, -1, x, badgeWidth)
+		segments = append(segments, badge)
+		x += badgeWidth
 	}
 
 	tabLine := lipgloss.JoinHorizontal(lipgloss.Bottom, segments...)
@@ -218,6 +253,44 @@ func (m *Model) renderTabBar() string {
 
 	return tabLine + "\n" + separatorLine
 }
+
+// sessionIDBadge renders the active agent tab's Claude session id, or "" when
+// there is no id to show or avail cells cannot hold it. The full id is shown
+// when it fits, since that is what the logs and the transcript filenames carry;
+// below that it degrades to the leading 8 characters, which is still enough to
+// see the id change.
+func (m *Model) sessionIDBadge(avail int) string {
+	if m.infoTabActive {
+		return ""
+	}
+	tabs := m.getTabs()
+	idx := m.getActiveTabIdx()
+	if idx < 0 || idx >= len(tabs) || tabs[idx] == nil {
+		return ""
+	}
+	tab := tabs[idx]
+	tab.mu.Lock()
+	id := tab.ClaudeSessionID
+	tab.mu.Unlock()
+	if id == "" {
+		return ""
+	}
+	var width int
+	switch {
+	case avail >= max(len(id), copyBadgeMinWidth):
+		width = max(len(id), copyBadgeMinWidth)
+	case avail >= max(shortSessionIDLen, copyBadgeMinWidth) && len(id) > shortSessionIDLen:
+		id = id[:shortSessionIDLen]
+		width = max(shortSessionIDLen, copyBadgeMinWidth)
+	default:
+		return ""
+	}
+	return m.styles.Muted.Render(m.copyLabel(copyTargetSessionID, id, width))
+}
+
+// shortSessionIDLen is how much of a session id the badge keeps when the full
+// one does not fit — a UUID's first group, unique enough to track changes.
+const shortSessionIDLen = 8
 
 // visibleTabCount reports how many whole agent tabs fit in avail cells.
 func (m *Model) visibleTabCount(widths []int, avail, pullTarget int) int {
@@ -323,6 +396,19 @@ func (m *Model) dispatchTabHit(localX int) tea.Cmd {
 			return func() tea.Msg {
 				return messages.ShowSetWorkspaceNoteDialog{Workspace: ws}
 			}
+		case tabHitSessionID:
+			tabs := m.getTabs()
+			idx := m.getActiveTabIdx()
+			if idx < 0 || idx >= len(tabs) || tabs[idx] == nil {
+				return nil
+			}
+			tabs[idx].mu.Lock()
+			id := tabs[idx].ClaudeSessionID
+			tabs[idx].mu.Unlock()
+			if id == "" {
+				return nil
+			}
+			return m.copyWithFeedback(copyTargetSessionID, id)
 		case tabHitPlus:
 			if m.workspace != nil && m.workspace.Archived() {
 				ws := m.workspace

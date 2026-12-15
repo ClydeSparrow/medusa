@@ -104,8 +104,40 @@ func (s *Server) handleConn(conn net.Conn) {
 	if line == "" && err != nil {
 		return
 	}
+	if s.dispatchRequest(conn, []byte(line)) {
+		return
+	}
+	s.handleEventLine([]byte(line))
+}
+
+// dispatchRequest answers a journal request and reports whether line was one.
+// It reads only the type, and runs before the event decode: a journal line
+// carries no event, and its fields (a malformed cwd, say) must reach the
+// journal handler, which answers with a refusal, rather than fail the event
+// struct's decode and leave the caller waiting on no reply.
+func (s *Server) dispatchRequest(conn net.Conn, line []byte) bool {
+	var head struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(line, &head) != nil {
+		return false
+	}
+	switch head.Type {
+	case RequestJournalPull:
+		s.handleJournalPull(conn, line)
+	case RequestJournalPost:
+		s.handleJournalPost(conn, line)
+	case RequestJournalSearch:
+		s.handleJournalSearch(conn, line)
+	default:
+		return false
+	}
+	return true
+}
+
+// handleEventLine decodes one lifecycle event line and hands it to onEvent.
+func (s *Server) handleEventLine(line []byte) {
 	var raw struct {
-		Type            string `json:"type"`
 		Event           string `json:"event"`
 		TS              int64  `json:"ts"`
 		Session         string `json:"session"`
@@ -114,40 +146,34 @@ func (s *Server) handleConn(conn net.Conn) {
 		Outstanding     *int   `json:"outstanding"`
 		ClaudeSessionID string `json:"claude_session_id"`
 		AgentType       string `json:"agent_type"`
+		Cwd             string `json:"cwd"`
+		Workspace       string `json:"workspace"`
 	}
-	if err := json.Unmarshal([]byte(line), &raw); err != nil {
-		return
-	}
-	switch raw.Type {
-	case RequestJournalPull:
-		s.handleJournalPull(conn, []byte(line))
-		return
-	case RequestJournalPost:
-		s.handleJournalPost(conn, []byte(line))
-		return
-	case RequestJournalSearch:
-		s.handleJournalSearch(conn, []byte(line))
+	if err := json.Unmarshal(line, &raw); err != nil {
 		return
 	}
-	if raw.Event == "" || raw.Session == "" {
+	if raw.Event == "" || (raw.Session == "" && !IsControlEvent(EventType(raw.Event))) {
 		return
 	}
 	outstanding := OutstandingUnknown
 	if raw.Outstanding != nil && *raw.Outstanding >= 0 {
 		outstanding = *raw.Outstanding
 	}
-	if s.onEvent != nil {
-		s.onEvent(HookEvent{
-			SessionName:     raw.Session,
-			Event:           EventType(raw.Event),
-			Timestamp:       parseHookTS(raw.TS),
-			Message:         raw.Message,
-			Tool:            raw.Tool,
-			Outstanding:     outstanding,
-			ClaudeSessionID: raw.ClaudeSessionID,
-			AgentType:       raw.AgentType,
-		})
+	if s.onEvent == nil {
+		return
 	}
+	s.onEvent(HookEvent{
+		SessionName:     raw.Session,
+		Event:           EventType(raw.Event),
+		Timestamp:       parseHookTS(raw.TS),
+		Message:         raw.Message,
+		Tool:            raw.Tool,
+		Outstanding:     outstanding,
+		ClaudeSessionID: raw.ClaudeSessionID,
+		AgentType:       raw.AgentType,
+		Cwd:             raw.Cwd,
+		WorkspaceID:     raw.Workspace,
+	})
 }
 
 // Close stops the listener; the net package removes the socket file.

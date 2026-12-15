@@ -98,6 +98,7 @@ func defaultHelpSections() []HelpSection {
 				{"h/j/k/l", "Focus pane (←↑↓→)"},
 				{"m", "Toggle monitor"},
 				{"M", "MR & CI monitor: every workspace's MRs and pipelines"},
+				{"`", "Lobby (again to go back)"},
 				{"K", "Cleanup tmux"},
 				{"?", "This help"},
 			},
@@ -120,7 +121,6 @@ func defaultHelpSections() []HelpSection {
 			Bindings: []HelpBinding{
 				{"q", "Quit"},
 				{"j/k", "Navigate up/down"},
-				{"J/K", "Move workspace or group up/down"},
 				{"N", "Group journal (on a group header)"},
 				{"t", "New workspace for a Jira ticket (\"ticket_launch\" in config.json)"},
 				{"Enter", "Activate worktree"},
@@ -164,14 +164,6 @@ func defaultHelpSections() []HelpSection {
 			Bindings: []HelpBinding{
 				{"PgUp/PgDn", "Scroll in scrollback"},
 				{"(all keys)", "Sent to terminal"},
-			},
-		},
-		{
-			Title: "Center Pane (direct)",
-			Bindings: []HelpBinding{
-				{"Ctrl+W", "Close tab"},
-				{"Ctrl+S", "Save thread"},
-				{"Ctrl+N/P", "Next/prev tab"},
 			},
 		},
 		{

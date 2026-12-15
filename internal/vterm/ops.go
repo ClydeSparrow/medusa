@@ -7,33 +7,10 @@ func (v *VTerm) putChar(r rune) {
 	lineY := v.CursorY
 	width := runewidth.RuneWidth(r)
 
-	// Combining characters (width 0) attach to previous cell
-	if width == 0 {
-		prevX := v.CursorX - 1
-		prevY := v.CursorY
-		if prevX < 0 && prevY > 0 {
-			prevY--
-			prevX = v.Width - 1
-		}
-		// Step back over a wide-char continuation cell to its base cell.
-		if prevY >= 0 && prevY < len(v.Screen) {
-			line := v.Screen[prevY]
-			if prevX > 0 && prevX < len(line) && line[prevX].Width == 0 {
-				prevX--
-			}
-		}
-		if prevY >= 0 && prevY < len(v.Screen) && prevX >= 0 && prevX < len(v.Screen[prevY]) {
-			cell := &v.Screen[prevY][prevX]
-			if cell.Rune != 0 { // never attach to a blank/continuation marker
-				base := cell.GraphemeCluster
-				if base == "" {
-					base = string(cell.Rune)
-				}
-				cell.GraphemeCluster = base + string(r)
-				v.markDirtyLine(prevY)
-			}
-		}
-		return // Don't advance cursor for combining chars
+	// Combining characters, joiners, variation selectors and emoji modifiers
+	// attach to the previous cell, exactly where tmux attaches them.
+	if v.mayCombine(r, width) && v.combineIntoPrevious(r, width) {
+		return
 	}
 
 	// Wide characters: if at last column, wrap first to avoid splitting
@@ -49,21 +26,13 @@ func (v *VTerm) putChar(r rune) {
 			v.markDirtyLine(v.CursorY)
 		}
 		v.CursorX = 0
-		v.CursorY++
-		if v.CursorY >= v.ScrollBottom {
-			v.scrollUp(1)
-			v.CursorY = v.ScrollBottom - 1
-		}
+		v.index()
 	}
 
 	// Normal auto-wrap check
 	if v.CursorX >= v.Width {
 		v.CursorX = 0
-		v.CursorY++
-		if v.CursorY >= v.ScrollBottom {
-			v.scrollUp(1)
-			v.CursorY = v.ScrollBottom - 1
-		}
+		v.index()
 	}
 
 	// Place the character
@@ -117,12 +86,22 @@ func (v *VTerm) putChar(r rune) {
 // newline moves cursor down, scrolling if needed
 func (v *VTerm) newline() {
 	prevX, prevY := v.CursorX, v.CursorY
-	v.CursorY++
-	if v.CursorY >= v.ScrollBottom {
-		v.scrollUp(1)
-		v.CursorY = v.ScrollBottom - 1
-	}
+	v.index()
 	v.bumpVersionIfCursorMoved(prevX, prevY)
+}
+
+// index moves the cursor down a row, scrolling the region only when the cursor
+// is on its bottom margin. Below the region the cursor just moves down, and on
+// the last row nothing happens. tmux relies on this: it leaves a region set
+// and moves the cursor down with a bare LF, so scrolling there would shift
+// rows that never moved in the pane.
+func (v *VTerm) index() {
+	switch {
+	case v.CursorY == v.ScrollBottom-1:
+		v.scrollUp(1)
+	case v.CursorY < v.Height-1:
+		v.CursorY++
+	}
 }
 
 // carriageReturn moves cursor to beginning of line
@@ -159,14 +138,14 @@ func (v *VTerm) eraseDisplay(mode int) {
 		if v.CursorY < len(v.Screen) {
 			for x := v.CursorX; x < v.Width; x++ {
 				if x < len(v.Screen[v.CursorY]) {
-					v.Screen[v.CursorY][x] = DefaultCell()
+					v.Screen[v.CursorY][x] = v.eraseCell()
 				}
 			}
 		}
 		// Clear all lines below
 		for y := v.CursorY + 1; y < v.Height; y++ {
 			if y < len(v.Screen) {
-				v.Screen[y] = MakeBlankLine(v.Width)
+				v.Screen[y] = v.makeErasedLine()
 			}
 		}
 		v.markDirtyRange(v.CursorY, v.Height-1)
@@ -174,14 +153,14 @@ func (v *VTerm) eraseDisplay(mode int) {
 		// Clear all lines above
 		for y := 0; y < v.CursorY; y++ {
 			if y < len(v.Screen) {
-				v.Screen[y] = MakeBlankLine(v.Width)
+				v.Screen[y] = v.makeErasedLine()
 			}
 		}
 		// Clear from start of line to cursor
 		if v.CursorY < len(v.Screen) {
 			for x := 0; x <= v.CursorX && x < v.Width; x++ {
 				if x < len(v.Screen[v.CursorY]) {
-					v.Screen[v.CursorY][x] = DefaultCell()
+					v.Screen[v.CursorY][x] = v.eraseCell()
 				}
 			}
 		}
@@ -189,7 +168,7 @@ func (v *VTerm) eraseDisplay(mode int) {
 	case 2, 3: // Entire display (3 also clears scrollback)
 		for y := 0; y < v.Height; y++ {
 			if y < len(v.Screen) {
-				v.Screen[y] = MakeBlankLine(v.Width)
+				v.Screen[y] = v.makeErasedLine()
 			}
 		}
 		if mode == 3 {
@@ -209,17 +188,17 @@ func (v *VTerm) eraseLine(mode int) {
 	case 0: // Cursor to end
 		for x := v.CursorX; x < v.Width; x++ {
 			if x < len(v.Screen[v.CursorY]) {
-				v.Screen[v.CursorY][x] = DefaultCell()
+				v.Screen[v.CursorY][x] = v.eraseCell()
 			}
 		}
 	case 1: // Start to cursor
 		for x := 0; x <= v.CursorX && x < v.Width; x++ {
 			if x < len(v.Screen[v.CursorY]) {
-				v.Screen[v.CursorY][x] = DefaultCell()
+				v.Screen[v.CursorY][x] = v.eraseCell()
 			}
 		}
 	case 2: // Entire line
-		v.Screen[v.CursorY] = MakeBlankLine(v.Width)
+		v.Screen[v.CursorY] = v.makeErasedLine()
 	}
 	v.markDirtyLine(v.CursorY)
 }

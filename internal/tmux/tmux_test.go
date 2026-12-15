@@ -291,6 +291,17 @@ func TestClientCommandFullscreenSession(t *testing.T) {
 	}
 }
 
+func TestClientCommandCodexLeavesTmuxMouseDisabled(t *testing.T) {
+	opts := Options{ServerName: "s", ConfigPath: "/dev/null", HideStatus: true, DisableMouse: true, DefaultTerminal: "xterm-256color"}
+	cmd := ClientCommandWithTags("sess", "/tmp", "codex", opts, SessionTags{Assistant: "codex"})
+	if strings.Contains(cmd, "mouse on") || !strings.Contains(cmd, "mouse off") {
+		t.Errorf("Codex must not let tmux turn wheel events into copy mode: %s", cmd)
+	}
+	if strings.Contains(cmd, "@medusa_fullscreen") {
+		t.Errorf("mouse capability must not mark a Codex session as Claude fullscreen: %s", cmd)
+	}
+}
+
 func TestTmuxBase(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -384,5 +395,29 @@ func TestCapturePaneNonexistentSession(t *testing.T) {
 	// Should return an error (session doesn't exist)
 	if err == nil {
 		t.Error("CapturePane with nonexistent session should return an error")
+	}
+}
+
+func TestParseHistoryCapture(t *testing.T) {
+	if got := parseHistoryCapture([]byte("0\n\n")); got != nil {
+		t.Errorf("history_size=0 should return nil, got %q", got)
+	}
+	if got := parseHistoryCapture([]byte("1\n\n")); string(got) != "\n" {
+		t.Errorf("history_size=1 blank line = %q, want %q", got, "\n")
+	}
+	if got := parseHistoryCapture([]byte("2\nfoo\nbar\n")); string(got) != "foo\nbar\n" {
+		t.Errorf("history_size=2 = %q, want %q", got, "foo\nbar\n")
+	}
+	if got := parseHistoryCapture(nil); got != nil {
+		t.Errorf("nil input = %q, want nil", got)
+	}
+}
+
+func TestClientCommandSetsHistoryLimitBeforeNewSession(t *testing.T) {
+	cmd := ClientCommandWithOptions("s", "/tmp", "echo hi", DefaultOptions())
+	hIdx := strings.Index(cmd, "history-limit 10000")
+	nIdx := strings.Index(cmd, "new-session -Ads")
+	if hIdx < 0 || nIdx < 0 || hIdx > nIdx {
+		t.Fatalf("history-limit 10000 must precede new-session -Ads, got:\n%s", cmd)
 	}
 }

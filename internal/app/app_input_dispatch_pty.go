@@ -48,7 +48,7 @@ func (a *App) routePTYMsg(msg tea.Msg, cmds *[]tea.Cmd) bool {
 	case center.TabInputFailed:
 		*cmds = append(*cmds, a.handleTabInputFailed(msg)...)
 	case messages.AgentInterrupted:
-		*cmds = append(*cmds, a.handleAgentInterrupted(msg.WorkspaceID)...)
+		*cmds = append(*cmds, a.handleAgentInterrupted(msg.WorkspaceID, msg.SessionName)...)
 	case messages.Toast:
 		switch msg.Level {
 		case messages.ToastSuccess:
@@ -76,6 +76,10 @@ func (a *App) routePTYMsg(msg tea.Msg, cmds *[]tea.Cmd) bool {
 		*cmds = append(*cmds, a.handlePTYWatchdogTick()...)
 	case hookActivityEvent:
 		*cmds = append(*cmds, a.handleHookActivityEvent(msg)...)
+	case workspaceClosingMsg:
+		if cmd := a.handleWorkspaceClosing(msg); cmd != nil {
+			*cmds = append(*cmds, cmd)
+		}
 	case tmuxAvailableResult:
 		*cmds = append(*cmds, a.handleTmuxAvailableResult(msg)...)
 	case messages.TmuxSyncTick:

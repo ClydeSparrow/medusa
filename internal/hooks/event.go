@@ -11,12 +11,14 @@ const (
 	EventSubagentStart           EventType = "SubagentStart"
 	EventSubagentStop            EventType = "SubagentStop"
 	EventNotificationIdle        EventType = "NotificationIdle"
-	EventNotificationPermission  EventType = "NotificationPermission"
 	EventNotificationElicitation EventType = "NotificationElicitation"
-	EventPermissionRequest       EventType = "PermissionRequest"
 	EventPreToolUse              EventType = "PreToolUse"
 	EventPostToolUse             EventType = "PostToolUse"
 	EventUserPromptSubmit        EventType = "UserPromptSubmit"
+	// EventPermissionRequest fires when a tool call needs an approval
+	// decision. Whether it means the *user* was asked differs by assistant —
+	// see hookActivityEvent.AutoReviewer.
+	EventPermissionRequest EventType = "PermissionRequest"
 	// EventSessionStart carries the live Claude session id so the tab's
 	// persisted id can be refreshed when it changes mid-session (e.g. /clear
 	// mints a new session). It does not affect busy/idle activity state.
@@ -45,8 +47,9 @@ type HookEvent struct {
 	// background_tasks payload list, excluding the stopping agent itself),
 	// or OutstandingUnknown when the payload did not carry the field.
 	Outstanding int
-	// Tool is Claude Code's tool_name on PreToolUse/PostToolUse. Used to
-	// recognize AskUserQuestion, which needs input rather than showing busy.
+	// Tool is the assistant's tool_name on PreToolUse/PostToolUse. Used to
+	// recognize the question tools, which need input rather than showing busy
+	// — see IsQuestionTool.
 	Tool string
 	// ClaudeSessionID is Claude Code's live session_id, carried on
 	// SessionStart so the app can refresh a tab's persisted id.
@@ -55,6 +58,35 @@ type HookEvent struct {
 	// agent sessions (claude --agent <name>). Non-empty means the event is
 	// not the tab's main conversation and its id must not be adopted.
 	AgentType string
+	// Cwd is the hook payload's cwd, carried on SessionStart. A nested claude
+	// inherits MEDUSA_SESSION_NAME from the tab it was launched in, so the
+	// session name alone cannot say whether an event belongs to the tab's own
+	// conversation; the cwd can. Empty for hook emitters that predate it.
+	Cwd string
+	// WorkspaceID is set on control events about one workspace
+	// (EventWorkspaceClosing). Agent hooks never carry it.
+	WorkspaceID string
+}
+
+// questionTools are the tool names whose PreToolUse means the agent has put a
+// question on screen and is blocked on the user, rather than doing work.
+//
+// Both assistants deliver it the same way — as an ordinary PreToolUse for an
+// ordinary function tool — so the tool name is the only thing that separates a
+// question from a file read. Codex's request_user_input goes through its
+// generic function-tool dispatch with no hook-name override, so it arrives
+// under its own name; Claude Code's is AskUserQuestion. The Antigravity CLI's
+// is ask_question, the lowercased CORTEX_STEP_TYPE_ASK_QUESTION it names its
+// tools after.
+var questionTools = map[string]bool{
+	"AskUserQuestion":    true, // Claude Code
+	"request_user_input": true, // Codex
+	"ask_question":       true, // Antigravity CLI (Gemini tabs)
+}
+
+// IsQuestionTool reports whether a PreToolUse tool_name is a question dialog.
+func IsQuestionTool(tool string) bool {
+	return questionTools[tool]
 }
 
 // IsActiveEvent reports whether a stored state means the agent is still busy —
@@ -67,6 +99,12 @@ func IsActiveEvent(evt EventType) bool {
 	switch evt {
 	case EventPreToolUse, EventPostToolUse, EventUserPromptSubmit,
 		EventSubagentStart, EventSubagentWait:
+		return true
+	case EventPermissionRequest:
+		// Only ever stored when the approval was routed to an automatic
+		// reviewer rather than the user: the review is work in progress, so
+		// the tab keeps its spinner. A request the user must answer is stored
+		// as EventNotificationElicitation instead.
 		return true
 	}
 	return false
