@@ -42,7 +42,7 @@ type Event struct {
 	Session string `json:"session"`
 	// Skill is the skill name without its plugin prefix ("explore").
 	Skill string `json:"skill"`
-	// Plugin is the owning plugin ("cargo-ai-utils"), or one of the Group*
+	// Plugin is the owning plugin ("my-plugin"), or one of the Group*
 	// buckets when the invocation used a bare skill name.
 	Plugin string `json:"plugin"`
 	// CWD is the working directory of the session, used to resolve whether a

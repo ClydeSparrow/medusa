@@ -12,7 +12,7 @@ import (
 // restart, reattach of a dead session) launches with one: the prompt ran
 // once already, and /implement must not run again.
 func TestShouldCarryFirstPromptOnFirstLaunchOnly(t *testing.T) {
-	const prompt = "/cargo-ai-utils:implement https://jira.example/browse/PE-1"
+	const prompt = "/my-plugin:implement https://jira.example/browse/PE-1"
 	launch := launchTabOptions(messages.LaunchAgent{Assistant: "claude", FirstPrompt: prompt}).forAssistant("claude")
 	first, sessionID := launch.withSession("claude", "")
 	cleanup, err := attachFirstPrompt(&first, launch.FirstPrompt)

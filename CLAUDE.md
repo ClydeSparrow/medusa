@@ -273,10 +273,10 @@ trips when ultraviolet fixes the decode.
 ### OSC 8 hyperlinks
 
 Agents print links as shorthand text wrapped in an OSC 8 sequence carrying the
-real URL (`services/protos!1638` → the GitLab MR). Keeping them clickable needs
+real URL (`group/project!1638` → the GitLab MR). Keeping them clickable needs
 **both** halves of the chain, and losing either one is silent — the outer
 terminal falls back to guessing a URL from the visible text, so an MR link opens
-as `http://services/protos!1638`.
+as `http://group/project!1638`.
 
 1. **tmux must forward it.** tmux only sends hyperlinks to a client whose
    terminal advertises the `hyperlinks` feature. Medusa attaches with

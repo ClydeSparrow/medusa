@@ -47,7 +47,7 @@ func writeTranscript(t *testing.T, profilesRoot, profile, project, session, body
 // TestParseLineExtractsInvocation verifies the fields the dashboard depends on
 // survive the parse.
 func TestParseLineExtractsInvocation(t *testing.T) {
-	line := skillLine("u1", "2026-07-30T10:15:00.000Z", "sess-1", "/tmp/wt", "cargo-ai-utils:explore", true)
+	line := skillLine("u1", "2026-07-30T10:15:00.000Z", "sess-1", "/tmp/wt", "my-plugin:explore", true)
 	events := parseLine([]byte(line), "Work", newResolver())
 	if len(events) != 1 {
 		t.Fatalf("got %d events, want 1", len(events))
@@ -56,7 +56,7 @@ func TestParseLineExtractsInvocation(t *testing.T) {
 	if e.UUID != "u1" || e.Session != "sess-1" || e.Profile != "Work" {
 		t.Errorf("identity fields wrong: %+v", e)
 	}
-	if e.Plugin != "cargo-ai-utils" || e.Skill != "explore" {
+	if e.Plugin != "my-plugin" || e.Skill != "explore" {
 		t.Errorf("grouping wrong: plugin=%q skill=%q", e.Plugin, e.Skill)
 	}
 	if !e.Sidechain {

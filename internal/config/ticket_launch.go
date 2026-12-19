@@ -16,7 +16,7 @@ const TicketKeyPlaceholder = "{key}"
 var ticketPrefixPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]+$`)
 
 // TicketPrefix maps a Jira project prefix ("PE") to the skill its first
-// prompt starts with ("/cargo-ai-utils:implement").
+// prompt starts with ("/my-plugin:implement").
 type TicketPrefix struct {
 	Prefix string
 	Skill  string

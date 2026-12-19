@@ -32,11 +32,11 @@ func realisticOutput(lines int, uniqueLinks bool) []byte {
 	for i := 0; i < lines; i++ {
 		fmt.Fprintf(&b, "\x1b[1;38;5;%dm%05d\x1b[0m ", i%256, i%100000)
 		if i%10 == 0 {
-			uri := "https://gitlab.example.com/services/protos/-/merge_requests/1638"
+			uri := "https://gitlab.example.com/group/project/-/merge_requests/1638"
 			if uniqueLinks {
 				uri = fmt.Sprintf("https://gitlab.example.com/mr/%d", i)
 			}
-			fmt.Fprintf(&b, "\x1b]8;;%s\x1b\\services/protos!1638\x1b]8;;\x1b\\ ", uri)
+			fmt.Fprintf(&b, "\x1b]8;;%s\x1b\\group/project!1638\x1b]8;;\x1b\\ ", uri)
 		}
 		fmt.Fprintf(&b, "\x1b[38;2;200;100;50m%s\x1b[0m\r\n", body)
 	}

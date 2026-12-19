@@ -119,7 +119,7 @@ func sessionSettings(base, session string, opts Options, tags SessionTags) strin
 //
 //   - hyperlinks: OSC 8. Without it tmux strips the URI and passes on only the
 //     link text, leaving the outer terminal to guess a URL from that text (an
-//     MR link like services/protos!1638 became http://services/protos!1638).
+//     MR link like group/project!1638 became http://group/project!1638).
 //   - RGB: 24-bit color. Without it tmux quantises truecolor to the 256-color
 //     cube; tmux grants it only when the client's own environment happens to
 //     carry COLORTERM=truecolor.

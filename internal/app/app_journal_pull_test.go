@@ -205,7 +205,7 @@ func TestJournalPullerResolvesSymlinkedCwd(t *testing.T) {
 // delta injection for the whole fleet.
 func TestJournalPullerResolvesMultiRepoRoot(t *testing.T) {
 	parent := "/wt/PE-1231"
-	ws := pullTestMultiRepoWS("alpha", "ship", parent, "offer", "cargo-quote", "protos")
+	ws := pullTestMultiRepoWS("alpha", "ship", parent, "offer", "billing", "protos")
 	workspaces, entries, cursors := newPullTestStores(t, ws)
 	appendPullEntry(t, entries, "ship", time.Now(), "workspace alpha created")
 

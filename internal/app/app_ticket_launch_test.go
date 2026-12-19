@@ -48,7 +48,7 @@ func TestShouldExtractTicketKey(t *testing.T) {
 		expectedOutput string
 	}{
 		{input: "PE-42871", expectedOutput: "PE-42871"},
-		{input: "https://cargoone.atlassian.net/browse/TE-981?focusedCommentId=1", expectedOutput: "TE-981"},
+		{input: "https://example.atlassian.net/browse/TE-981?focusedCommentId=1", expectedOutput: "TE-981"},
 		{input: "  see ABC2-7 please", expectedOutput: "ABC2-7"},
 		{input: "pe-42871 or PE- 1", expectedOutput: ""},
 	}

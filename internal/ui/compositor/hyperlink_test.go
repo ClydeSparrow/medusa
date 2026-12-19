@@ -8,7 +8,7 @@ import (
 	"github.com/Skowt/medusa/internal/vterm"
 )
 
-const mrURL = "https://gitlab.cargo.one/services/protos/-/merge_requests/1638"
+const mrURL = "https://gitlab.example.com/group/project/-/merge_requests/1638"
 
 // TestVTermLayerCarriesHyperlink is the end of the chain inside medusa: a
 // hyperlink parsed by the vterm must reach the ultraviolet cell, which is what

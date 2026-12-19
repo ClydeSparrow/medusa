@@ -2,7 +2,7 @@ package vterm
 
 import "testing"
 
-const mrURL = "https://gitlab.cargo.one/services/protos/-/merge_requests/1638"
+const mrURL = "https://gitlab.example.com/group/project/-/merge_requests/1638"
 
 // linkAt returns the hyperlink URI attached to the cell at (x, y).
 func linkAt(t *testing.T, v *VTerm, x, y int) string {

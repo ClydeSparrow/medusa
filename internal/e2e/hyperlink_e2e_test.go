@@ -1,13 +1,13 @@
 package e2e
 
 // Regression cover for OSC 8 hyperlinks. Claude Code prints links as shorthand
-// text wrapped in an OSC 8 sequence carrying the real URL ("services/protos!1638"
-// -> https://gitlab.cargo.one/...). Two things silently broke that end to end:
+// text wrapped in an OSC 8 sequence carrying the real URL ("group/project!1638"
+// -> https://gitlab.example.com/...). Two things silently broke that end to end:
 // tmux only forwards hyperlinks to a client whose terminal advertises the
 // "hyperlinks" feature (medusa attaches with TERM=xterm-256color, which does
 // not), and the vterm dropped every OSC sequence. With either half missing the
 // terminal sees only the link text and guesses a URL from it, so CMD+click
-// opened http://services/protos!1638 instead of the MR.
+// opened http://group/project!1638 instead of the MR.
 //
 // This drives the production client command, so removing either half fails here.
 
@@ -26,8 +26,8 @@ import (
 )
 
 const (
-	hyperlinkURL  = "https://gitlab.cargo.one/services/protos/-/merge_requests/1638"
-	hyperlinkText = "services/protos!1638"
+	hyperlinkURL  = "https://gitlab.example.com/group/project/-/merge_requests/1638"
+	hyperlinkText = "group/project!1638"
 )
 
 func TestTmuxHyperlinkReachesVTermCell(t *testing.T) {

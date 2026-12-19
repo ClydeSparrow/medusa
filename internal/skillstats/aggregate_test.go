@@ -20,7 +20,7 @@ func ev(ts time.Time, profile, plugin, skill string) Event {
 // treated as classifications, not as plugin prefixes: rendering them as
 // "personal:humanizer" would invent a plugin that does not exist.
 func TestQualifiedKeepsGroupsUnprefixed(t *testing.T) {
-	if got := (Event{Plugin: "cargo-ai-utils", Skill: "explore"}).Qualified(); got != "cargo-ai-utils:explore" {
+	if got := (Event{Plugin: "my-plugin", Skill: "explore"}).Qualified(); got != "my-plugin:explore" {
 		t.Errorf("plugin skill: got %q", got)
 	}
 	for _, group := range []string{GroupPersonal, GroupProject, GroupBuiltin, ""} {
@@ -35,7 +35,7 @@ func TestQualifiedKeepsGroupsUnprefixed(t *testing.T) {
 func TestSplitPluginPrefix(t *testing.T) {
 	res := &resolver{cache: map[string]string{}}
 	tests := []struct{ raw, plugin, skill string }{
-		{"cargo-ai-utils:explore", "cargo-ai-utils", "explore"},
+		{"my-plugin:explore", "my-plugin", "explore"},
 		{"  superpowers:writing-plans  ", "superpowers", "writing-plans"},
 		{"dataviz", GroupBuiltin, "dataviz"},
 		{":leading", GroupBuiltin, ":leading"},

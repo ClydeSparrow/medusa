@@ -20,7 +20,7 @@ func repo(name string, state git.CheckState) RepoStatus {
 // from dashboard order.
 func TestShouldSortWorkspacesByWorstRepoThenDashboardOrder(t *testing.T) {
 	workspaces := []Workspace{
-		{ID: "none", Name: "none", Repos: []RepoStatus{{Name: "cargo-quote"}}},
+		{ID: "none", Name: "none", Repos: []RepoStatus{{Name: "billing"}}},
 		{ID: "green", Name: "green", Repos: []RepoStatus{repo("offer", git.CheckPassed)}},
 		{ID: "mixed", Name: "mixed", Repos: []RepoStatus{repo("offer", git.CheckPassed), repo("product", git.CheckRunning)}},
 		{ID: "unknown", Name: "unknown", Repos: []RepoStatus{repo("offer", git.CheckUnknown)}},
@@ -33,7 +33,7 @@ func TestShouldSortWorkspacesByWorstRepoThenDashboardOrder(t *testing.T) {
 		got = append(got, l.WorkspaceID+"/"+l.Repo)
 	}
 
-	expectedOutput := "red/offer mixed/offer mixed/product unknown/offer green/offer green2/offer none/cargo-quote"
+	expectedOutput := "red/offer mixed/offer mixed/product unknown/offer green/offer green2/offer none/billing"
 	if strings.Join(got, " ") != expectedOutput {
 		t.Fatalf("order = %q, want %q", strings.Join(got, " "), expectedOutput)
 	}

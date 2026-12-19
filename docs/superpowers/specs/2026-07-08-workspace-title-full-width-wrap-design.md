@@ -75,7 +75,7 @@ Selected active row (full name wrapped; controls as a footer):
 ● PE-37895-place-to-place-migration
   -spike
   └ 3 Repos · Work · Clean · Tue
-  └ cargo-core, e2e-tests, mgmt-app
+  └ core-api, e2e-tests, mgmt-app
   [dupe] [group] [archive]
 ```
 
